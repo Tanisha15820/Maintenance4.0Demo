@@ -102,7 +102,6 @@ export const initialRoles = [
       'breakdowns.report',
       'breakdowns.assign_engineer',
       'breakdowns.submit_rca',
-      'production.view_plan',
       'production.view_monitoring',
       'pm.view_calendar',
       'pm.schedule',

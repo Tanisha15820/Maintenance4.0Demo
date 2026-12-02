@@ -163,11 +163,11 @@ const ProductionMonitoring = () => {
         prev.map((rec) =>
           rec.id === editingRecordId
             ? {
-                ...rec,
-                actualProduction: actual,
-                rejectedQuantity: rejected,
-                remarks: entryForm.remarks.trim(),
-              }
+              ...rec,
+              actualProduction: actual,
+              rejectedQuantity: rejected,
+              remarks: entryForm.remarks.trim(),
+            }
             : rec
         )
       );
@@ -378,11 +378,10 @@ const ProductionMonitoring = () => {
                 return (
                   <tr
                     key={row.id}
-                    className={`transition-colors ${
-                      row.breakdown
-                        ? 'bg-[#feeceb]/30 hover:bg-[#feeceb]/50'
-                        : 'hover:bg-[#f8fafc]/80'
-                    }`}
+                    className={`transition-colors ${row.breakdown
+                      ? 'bg-[#feeceb]/30 hover:bg-[#feeceb]/50'
+                      : 'hover:bg-[#f8fafc]/80'
+                      }`}
                   >
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <span className="font-bold text-[#0b57d0] block">{row.machineId}</span>
@@ -404,11 +403,10 @@ const ProductionMonitoring = () => {
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                          isHighRejection
-                            ? 'bg-[#feeceb] text-[#b91c1c]'
-                            : 'bg-[#f1f5f9] text-[#475569]'
-                        }`}
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${isHighRejection
+                          ? 'bg-[#feeceb] text-[#b91c1c]'
+                          : 'bg-[#f1f5f9] text-[#475569]'
+                          }`}
                       >
                         {row.rejectedQuantity} pcs
                       </span>

@@ -1,6 +1,14 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { User, Lock, Eye, EyeOff, ArrowRight } from 'lucide-react';
+import { Navigate, useNavigate } from 'react-router-dom';
+import {
+  User,
+  Lock,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  AlertCircle,
+  Loader2,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import bgImg from '../../assets/images/bg.png';
 import cardBgImg from '../../assets/images/card-bg.png';
@@ -8,17 +16,41 @@ import sankoLogo from '../../assets/images/sanko-logo.png';
 
 const Login = () => {
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { login, isAuthenticated, isLoading } = useAuth();
 
   const [showPassword, setShowPassword] = useState(false);
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
 
-  const handleSubmit = (e) => {
+  if (!isLoading && isAuthenticated) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    login({ userId, rememberMe });
-    navigate('/dashboard');
+
+    const trimmedCode = userId.trim();
+    if (!trimmedCode || !password) {
+      setErrorMessage('Employee code and password are required.');
+      return;
+    }
+
+    setErrorMessage('');
+    setIsSubmitting(true);
+
+    try {
+      await login(trimmedCode, password, rememberMe);
+      navigate('/dashboard', { replace: true });
+    } catch (error) {
+      setErrorMessage(
+        error?.message || 'Login failed. Please check your credentials and try again.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -69,6 +101,17 @@ const Login = () => {
 
           {/* Form */}
           <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Backend / Validation Error Message */}
+            {errorMessage && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#feeceb] border border-[#fecaca] text-[#b91c1c] text-[13px] font-medium select-text"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
+
             {/* User ID Input */}
             <div className="relative">
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-[#7c8ba1]">
@@ -78,8 +121,12 @@ const Login = () => {
                 type="text"
                 placeholder="User ID"
                 value={userId}
-                onChange={(e) => setUserId(e.target.value)}
-                className="w-full h-[50px] pl-11 pr-4 bg-[#f8fafd] border border-[#e6ecf5] rounded-xl text-[14px] font-medium text-[#1e293b] placeholder-[#8996ab] focus:outline-none focus:bg-white focus:border-[#0b57d0] focus:ring-2 focus:ring-[#0b57d0]/12 transition-all"
+                disabled={isSubmitting}
+                onChange={(e) => {
+                  setUserId(e.target.value);
+                  if (errorMessage) setErrorMessage('');
+                }}
+                className="w-full h-[50px] pl-11 pr-4 bg-[#f8fafd] border border-[#e6ecf5] rounded-xl text-[14px] font-medium text-[#1e293b] placeholder-[#8996ab] focus:outline-none focus:bg-white focus:border-[#0b57d0] focus:ring-2 focus:ring-[#0b57d0]/12 disabled:opacity-60 transition-all"
               />
             </div>
 
@@ -92,13 +139,18 @@ const Login = () => {
                 type={showPassword ? 'text' : 'password'}
                 placeholder="Password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full h-[50px] pl-11 pr-11 bg-[#f8fafd] border border-[#e6ecf5] rounded-xl text-[14px] font-medium text-[#1e293b] placeholder-[#8996ab] focus:outline-none focus:bg-white focus:border-[#0b57d0] focus:ring-2 focus:ring-[#0b57d0]/12 transition-all"
+                disabled={isSubmitting}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (errorMessage) setErrorMessage('');
+                }}
+                className="w-full h-[50px] pl-11 pr-11 bg-[#f8fafd] border border-[#e6ecf5] rounded-xl text-[14px] font-medium text-[#1e293b] placeholder-[#8996ab] focus:outline-none focus:bg-white focus:border-[#0b57d0] focus:ring-2 focus:ring-[#0b57d0]/12 disabled:opacity-60 transition-all"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-[#7c8ba1] hover:text-[#1e293b] transition-colors cursor-pointer"
+                disabled={isSubmitting}
+                className="absolute right-4 top-1/2 -translate-y-1/2 text-[#7c8ba1] hover:text-[#1e293b] transition-colors cursor-pointer disabled:cursor-not-allowed"
                 aria-label="Toggle password visibility"
               >
                 {showPassword ? (
@@ -110,13 +162,14 @@ const Login = () => {
             </div>
 
             {/* Remember me & Forgot Password */}
-            <div className="flex items-center justify-between pt-1 pb-2 text-[13px]">
+            {/* <div className="flex items-center justify-between pt-1 pb-2 text-[13px]">
               <label className="flex items-center gap-2.5 text-[#64748b] font-medium cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={rememberMe}
+                  disabled={isSubmitting}
                   onChange={(e) => setRememberMe(e.target.checked)}
-                  className="w-4 h-4 rounded border-[#cbd5e1] text-[#0b57d0] focus:ring-[#0b57d0]/20 cursor-pointer"
+                  className="w-4 h-4 rounded border-[#cbd5e1] text-[#0b57d0] focus:ring-[#0b57d0]/20 cursor-pointer disabled:cursor-not-allowed"
                 />
                 <span>Remember me</span>
               </label>
@@ -128,15 +181,25 @@ const Login = () => {
               >
                 Forgot Password?
               </a>
-            </div>
+            </div> */}
 
             {/* Login Button */}
             <button
               type="submit"
-              className="w-full h-[50px] rounded-xl bg-gradient-to-r from-[#0d5be1] to-[#0047c4] hover:from-[#0b50c9] hover:to-[#003da8] text-white font-semibold text-[15.5px] shadow-[0_8px_20px_rgba(11,87,208,0.28)] hover:shadow-[0_10px_24px_rgba(11,87,208,0.38)] flex items-center justify-center gap-2 transition-all cursor-pointer"
+              disabled={isSubmitting}
+              className="w-full h-[50px] rounded-xl bg-gradient-to-r from-[#0d5be1] to-[#0047c4] hover:from-[#0b50c9] hover:to-[#003da8] text-white font-semibold text-[15.5px] shadow-[0_8px_20px_rgba(11,87,208,0.28)] hover:shadow-[0_10px_24px_rgba(11,87,208,0.38)] flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed"
             >
-              <span>Login</span>
-              <ArrowRight className="w-[18px] h-[18px]" strokeWidth={2.2} />
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-[18px] h-[18px] animate-spin" strokeWidth={2.2} />
+                  <span>Signing in...</span>
+                </>
+              ) : (
+                <>
+                  <span>Login</span>
+                  <ArrowRight className="w-[18px] h-[18px]" strokeWidth={2.2} />
+                </>
+              )}
             </button>
           </form>
         </div>

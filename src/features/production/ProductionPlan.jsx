@@ -220,8 +220,6 @@ const ProductionPlan = () => {
               'Production Engineer View: Create, edit, and manage shift production plans.'}
             {activeRole === 'Admin' &&
               'Admin View: Full access to view and manage all plant production plans.'}
-            {activeRole === 'Engineer' &&
-              'Engineer View: Read-only visibility into scheduled production plans and machine targets.'}
             {activeRole === 'Technician' &&
               'Technician View: Relevant machine and production plan schedule for assigned lines.'}
           </p>

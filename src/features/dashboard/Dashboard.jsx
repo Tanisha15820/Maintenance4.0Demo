@@ -1,28 +1,34 @@
-import { useState } from 'react';
 import {
   ResponsiveContainer,
-  ComposedChart,
-  Area,
-  Line,
   BarChart,
   Bar,
+  LabelList,
   PieChart,
   Pie,
   Cell,
   XAxis,
   YAxis,
   CartesianGrid,
+  Tooltip,
 } from 'recharts';
+import {
+  TrendingDown,
+  TrendingUp,
+  BarChart3,
+} from 'lucide-react';
 import { useMachines } from '../../context/MachineContext';
 import { useMaintenance } from '../../context/MaintenanceContext';
 import { useInventory } from '../../context/InventoryContext';
 import {
-  machineProductionChartData,
-  shiftComparisonData,
-  SAMPLE_PRODUCTION_TREND,
   SAMPLE_MACHINE_STATUS,
   SAMPLE_PM_MONTHLY_TREND,
   SAMPLE_LOW_STOCK_PARTS,
+  TEMP_SAMPLE_MTTR_DATA,
+  TEMP_SAMPLE_MTBF_DATA,
+  TEMP_SAMPLE_MACHINE_BREAKDOWNS,
+  TEMP_SAMPLE_MONTHLY_DOWNTIME,
+  TEMP_SAMPLE_MONTHLY_PRODUCTION_PERFORMANCE,
+  getTopBreakdownMachines,
   CHART_COLORS,
   AXIS_TICK_STYLE,
 } from './dashboardData';
@@ -33,9 +39,8 @@ const InlineLegend = ({ items }) => (
     {items.map((item) => (
       <span key={item.label} className="inline-flex items-center gap-1.5">
         <span
-          className={`shrink-0 ${
-            item.dashed ? 'w-3.5 border-t-2 border-dashed' : 'w-2.5 h-2.5 rounded-xs'
-          }`}
+          className={`shrink-0 ${item.dashed ? 'w-3.5 border-t-2 border-dashed' : 'w-2.5 h-2.5 rounded-xs'
+            }`}
           style={
             item.dashed
               ? { borderColor: item.color }
@@ -48,24 +53,82 @@ const InlineLegend = ({ items }) => (
   </div>
 );
 
+// Custom Tooltip for Reliability & Breakdown Charts
+const ReliabilityTooltip = ({ active, payload, label, valueLabel, unitLabel = '' }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const point = payload[0];
+
+  return (
+    <div className="bg-white rounded-xl border border-[#e2e8f0] shadow-[0_8px_24px_rgba(15,23,42,0.10)] px-3.5 py-2.5 text-xs">
+      <p className="font-bold text-[#0f172a]">{label}</p>
+      <p className="text-[#475569] mt-1 font-medium">
+        {valueLabel}:{' '}
+        <span className="font-bold text-[#0f172a] tabular-nums">
+          {point.value}
+          {unitLabel ? ` ${unitLabel}` : ''}
+        </span>
+      </p>
+    </div>
+  );
+};
+
+// Custom Tooltip for Grouped Production Performance (Target vs Actual)
+const ProductionPerformanceTooltip = ({ active, payload, label }) => {
+  if (!active || !payload || payload.length === 0) return null;
+
+  return (
+    <div className="bg-white rounded-xl border border-[#e2e8f0] shadow-[0_8px_24px_rgba(15,23,42,0.10)] px-3.5 py-2.5 text-xs space-y-1.5">
+      <p className="font-bold text-[#0f172a]">{label}</p>
+      {payload.map((entry) => (
+        <div
+          key={entry.dataKey}
+          className="flex items-center justify-between gap-4 text-[#475569] font-medium tabular-nums"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="w-2.5 h-2.5 rounded-xs shrink-0"
+              style={{ backgroundColor: entry.color }}
+            />
+            <span>{entry.name}:</span>
+          </span>
+          <span className="font-bold text-[#0f172a]">
+            {Number(entry.value || 0).toLocaleString()}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+// Empty state shown when backend / timestamp / operating-hour data is unavailable
+const ChartEmptyState = ({ reason }) => (
+  <div className="h-64 w-full rounded-xl bg-[#f8fafc] border border-dashed border-[#dce4ef] flex flex-col items-center justify-center text-center px-6">
+    <div className="w-10 h-10 rounded-xl bg-white border border-[#e2e8f0] text-[#94a3b8] flex items-center justify-center mb-2.5">
+      <BarChart3 className="w-5 h-5" />
+    </div>
+    <p className="text-sm font-bold text-[#334155]">Data not available</p>
+    <p className="text-xs text-[#64748b] mt-1 max-w-sm leading-relaxed">
+      {reason}
+    </p>
+  </div>
+);
+
 const Dashboard = () => {
   const { machines } = useMachines();
   const { pmTasks } = useMaintenance();
   const { spareParts } = useInventory();
 
-  const [trendRange, setTrendRange] = useState('7d');
+  // Temporary 12-month sample MTTR & MTBF data (replace with backend API data when ready)
+  const mttrMonthlyData = TEMP_SAMPLE_MTTR_DATA;
+  const mtbfMonthlyData = TEMP_SAMPLE_MTBF_DATA;
+  const topBreakdownMachines = getTopBreakdownMachines(
+    TEMP_SAMPLE_MACHINE_BREAKDOWNS,
+    5
+  );
+  const monthlyDowntimeData = TEMP_SAMPLE_MONTHLY_DOWNTIME;
+  const monthlyProductionPerformance = TEMP_SAMPLE_MONTHLY_PRODUCTION_PERFORMANCE;
 
-  const totalMachineTarget = machineProductionChartData.reduce((s, r) => s + r.Target, 0);
-  const totalMachineActual = machineProductionChartData.reduce((s, r) => s + r.Actual, 0);
-  const overallAchievement =
-    totalMachineTarget > 0
-      ? ((totalMachineActual / totalMachineTarget) * 100).toFixed(1)
-      : '0.0';
-
-  // 1. Production Trend Analysis
-  const trendData = SAMPLE_PRODUCTION_TREND[trendRange] || SAMPLE_PRODUCTION_TREND['7d'];
-
-  // 2. Machine Status Overview (uses shared MachineContext state, falls back to sample)
+  // Machine Status Overview (uses shared MachineContext state, falls back to sample)
   const registeredMachines = machines.length > 0 ? machines : SAMPLE_MACHINE_STATUS;
   const machineStatusCounts = registeredMachines.reduce(
     (acc, m) => {
@@ -137,245 +200,398 @@ const Dashboard = () => {
 
   return (
     <div className="space-y-5">
-      {/* Graph 1: Production Trend Analysis (Full Width) */}
-      <section className="bg-white rounded-2xl border border-[#e8eef5] shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 mb-5 border-b border-[#f1f5f9]">
-          <div>
-            <h3 className="text-[15px] font-bold text-[#0f172a] tracking-tight">
-              Production Trend Analysis
-            </h3>
-            <p className="text-xs text-[#64748b] mt-0.5">
-              Daily output volume of Actual Good Parts vs Rejected Parts
-            </p>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-4">
-            <InlineLegend
-              items={[
-                { label: 'Actual Good Parts', color: CHART_COLORS.primary },
-                { label: 'Rejected Parts', color: CHART_COLORS.rose, dashed: true },
-              ]}
-            />
 
-            <div className="inline-flex items-center bg-[#f1f5f9] p-0.5 rounded-lg border border-[#e2e8f0]/80">
-              {[
-                { key: '7d', label: 'Last 7 Days' },
-                { key: '30d', label: 'Last 30 Days' },
-                { key: 'month', label: 'This Month' },
-              ].map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setTrendRange(tab.key)}
-                  className={`px-3 py-1.5 rounded-md text-[11.5px] font-semibold transition-all cursor-pointer ${
-                    trendRange === tab.key
-                      ? 'bg-white text-[#0f172a] shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
-                      : 'text-[#64748b] hover:text-[#0f172a]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="h-64 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart
-              data={trendData}
-              margin={{ top: 8, right: 8, left: -12, bottom: 0 }}
-            >
-              <defs>
-                <linearGradient id="trendGoodFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={CHART_COLORS.primary} stopOpacity={0.14} />
-                  <stop offset="100%" stopColor={CHART_COLORS.primary} stopOpacity={0.0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid stroke="#f1f5f9" vertical={false} />
-              <XAxis
-                dataKey="date"
-                tick={AXIS_TICK_STYLE}
-                axisLine={{ stroke: '#e2e8f0' }}
-                tickLine={false}
-                dy={6}
-              />
-              <YAxis
-                yAxisId="left"
-                tickFormatter={(v) => (v === 0 ? '0' : `${(v / 1000).toFixed(0)}k`)}
-                tick={AXIS_TICK_STYLE}
-                axisLine={false}
-                tickLine={false}
-              />
-              <YAxis
-                yAxisId="right"
-                orientation="right"
-                tick={{ fill: '#94a3b8', fontSize: 11, fontWeight: 500 }}
-                axisLine={false}
-                tickLine={false}
-              />
-              <Area
-                yAxisId="left"
-                type="monotone"
-                dataKey="ActualGood"
-                name="Actual Good Parts"
-                stroke={CHART_COLORS.primary}
-                strokeWidth={2}
-                fill="url(#trendGoodFill)"
-                dot={false}
-                activeDot={false}
-              />
-              <Line
-                yAxisId="right"
-                type="monotone"
-                dataKey="Rejected"
-                name="Rejected Parts"
-                stroke={CHART_COLORS.rose}
-                strokeWidth={1.75}
-                strokeDasharray="4 4"
-                dot={false}
-                activeDot={false}
-              />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </div>
-      </section>
-
-      {/* Graphs 2 & 3: Machine-wise Target vs Actual & Shift Performance */}
+      {/* Monthly MTTR Trend & Monthly MTBF Trend Bar Charts */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        {/* Target Production vs Actual Good Parts (7 cols) */}
-        <section className="xl:col-span-7 bg-white rounded-2xl border border-[#e8eef5] shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-6 flex flex-col justify-between">
+        {/* Graph: Monthly MTTR Trend (6 cols) */}
+        <section className="xl:col-span-6 bg-white rounded-2xl border border-[#e8eef5] shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-6 flex flex-col justify-between">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 mb-5 border-b border-[#f1f5f9]">
             <div>
               <h3 className="text-[15px] font-bold text-[#0f172a] tracking-tight">
-                Target Production vs Actual Good Parts
+                Monthly MTTR Trend
               </h3>
               <p className="text-xs text-[#64748b] mt-0.5">
-                Machine-wise output comparison across molding lines
+                Average repair time in hours • Lower MTTR indicates improvement
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
+
+            <div className="flex flex-wrap items-center gap-2.5">
               <InlineLegend
-                items={[
-                  { label: 'Target', color: CHART_COLORS.baseline },
-                  { label: 'Actual', color: CHART_COLORS.primary },
-                ]}
+                items={[{ label: 'MTTR (hrs)', color: CHART_COLORS.primary }]}
               />
-              <span className="px-2.5 py-1 rounded-md bg-[#f1f5f9] border border-[#e2e8f0] text-[#0f172a] text-[11px] font-semibold tabular-nums">
-                {overallAchievement}% Achieved
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#eef4ff] text-[#1d4ed8] text-[11px] font-semibold">
+                <TrendingDown className="w-3.5 h-3.5" />
+                <span>Lower is better</span>
               </span>
             </div>
           </div>
 
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={machineProductionChartData}
-                barGap={4}
-                margin={{ top: 4, right: 6, left: -12, bottom: 0 }}
-              >
-                <CartesianGrid stroke="#f1f5f9" vertical={false} />
-                <XAxis
-                  dataKey="name"
-                  tick={AXIS_TICK_STYLE}
-                  axisLine={{ stroke: '#e2e8f0' }}
-                  tickLine={false}
-                  dy={6}
-                />
-                <YAxis
-                  tickFormatter={(v) => (v === 0 ? '0' : `${(v / 1000).toFixed(1)}k`)}
-                  tick={AXIS_TICK_STYLE}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Bar
-                  dataKey="Target"
-                  name="Target Output"
-                  fill={CHART_COLORS.baseline}
-                  radius={[4, 4, 0, 0]}
-                  barSize={20}
-                />
-                <Bar
-                  dataKey="Actual"
-                  name="Actual Good Parts"
-                  fill={CHART_COLORS.primary}
-                  radius={[4, 4, 0, 0]}
-                  barSize={20}
-                />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          {mttrMonthlyData.length > 0 ? (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={mttrMonthlyData}
+                  margin={{ top: 8, right: 16, left: -8, bottom: 0 }}
+                >
+                  <CartesianGrid stroke="#f1f5f9" vertical={false} />
+                  <XAxis
+                    dataKey="month"
+                    interval={0}
+                    tickFormatter={(val) => String(val).slice(0, 3)}
+                    tick={AXIS_TICK_STYLE}
+                    axisLine={{ stroke: '#e2e8f0' }}
+                    tickLine={false}
+                    dy={6}
+                  />
+                  <YAxis
+                    tick={AXIS_TICK_STYLE}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => `${v}h`}
+                  />
+                  <Tooltip
+                    cursor={{ fill: '#f8fafc' }}
+                    content={
+                      <ReliabilityTooltip
+                        valueLabel="Average Repair Time"
+                        unitLabel="hrs"
+                      />
+                    }
+                  />
+                  <Bar
+                    dataKey="mttr"
+                    name="Average Repair Time"
+                    fill={CHART_COLORS.primary}
+                    radius={[4, 4, 0, 0]}
+                    barSize={20}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <ChartEmptyState reason="No completed breakdown repairs with valid repair start and completion timestamps." />
+          )}
         </section>
 
-        {/* Shift Performance & Rejected Parts (5 cols) */}
-        <section className="xl:col-span-5 bg-white rounded-2xl border border-[#e8eef5] shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-6 flex flex-col justify-between">
+        {/* Graph: Monthly MTBF Trend (6 cols) */}
+        <section className="xl:col-span-6 bg-white rounded-2xl border border-[#e8eef5] shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-6 flex flex-col justify-between">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 mb-5 border-b border-[#f1f5f9]">
             <div>
               <h3 className="text-[15px] font-bold text-[#0f172a] tracking-tight">
-                Shift Performance &amp; Rejected Parts
+                Monthly MTBF Trend
               </h3>
               <p className="text-xs text-[#64748b] mt-0.5">
-                Good output and scrap across Shift A, B, and C
+                Average operating time in hours • Higher MTBF indicates improvement
               </p>
             </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <InlineLegend
+                items={[{ label: 'MTBF (hrs)', color: CHART_COLORS.emerald }]}
+              />
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#ecfdf5] text-[#059669] text-[11px] font-semibold">
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>Higher is better</span>
+              </span>
+            </div>
+          </div>
+
+          {mtbfMonthlyData.length > 0 ? (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={mtbfMonthlyData}
+                  margin={{ top: 8, right: 16, left: -8, bottom: 0 }}
+                >
+                  <CartesianGrid stroke="#f1f5f9" vertical={false} />
+                  <XAxis
+                    dataKey="month"
+                    interval={0}
+                    tickFormatter={(val) => String(val).slice(0, 3)}
+                    tick={AXIS_TICK_STYLE}
+                    axisLine={{ stroke: '#e2e8f0' }}
+                    tickLine={false}
+                    dy={6}
+                  />
+                  <YAxis
+                    tick={AXIS_TICK_STYLE}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => `${v}h`}
+                  />
+                  <Tooltip
+                    cursor={{ fill: '#f8fafc' }}
+                    content={
+                      <ReliabilityTooltip
+                        valueLabel="Average Operating Time"
+                        unitLabel="hrs"
+                      />
+                    }
+                  />
+                  <Bar
+                    dataKey="mtbf"
+                    name="Average Operating Time"
+                    fill={CHART_COLORS.emerald}
+                    radius={[4, 4, 0, 0]}
+                    barSize={20}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <ChartEmptyState reason="Actual monthly machine operating hours are not yet recorded in the system." />
+          )}
+        </section>
+      </div>
+
+      {/* Machine Breakdown Analysis & Machine Downtime Analysis (Side by Side) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        {/* Graph: Machine Breakdown Analysis (Vertical Column Chart - Top 5) */}
+        <section className="xl:col-span-6 bg-white rounded-2xl border border-[#e8eef5] shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-6 flex flex-col justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 mb-5 border-b border-[#f1f5f9]">
+            <div>
+              <h3 className="text-[15px] font-bold text-[#0f172a] tracking-tight">
+                Machine Breakdown Analysis
+              </h3>
+              <p className="text-xs text-[#64748b] mt-0.5">
+                Top 5 machines with the highest breakdown counts (sorted highest to lowest)
+              </p>
+            </div>
+
             <InlineLegend
-              items={[
-                { label: 'Good', color: CHART_COLORS.emerald },
-                { label: 'Rejected', color: CHART_COLORS.rose },
-              ]}
+              items={[{ label: 'Number of Breakdowns', color: CHART_COLORS.rose }]}
             />
           </div>
 
-          <div className="h-64 w-full">
+          {topBreakdownMachines.length > 0 ? (
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={topBreakdownMachines}
+                  margin={{ top: 24, right: 20, left: -12, bottom: 16 }}
+                >
+                  <CartesianGrid stroke="#f1f5f9" vertical={false} />
+                  <XAxis
+                    dataKey="machineName"
+                    interval={0}
+                    axisLine={{ stroke: '#e2e8f0' }}
+                    tickLine={false}
+                    height={44}
+                    tick={({ x, y, payload }) => {
+                      const raw = String(payload?.value || '');
+                      const lastSpace = raw.lastIndexOf(' ');
+                      const line1 = lastSpace > 0 ? raw.slice(0, lastSpace) : raw;
+                      const line2 = lastSpace > 0 ? raw.slice(lastSpace + 1) : '';
+
+                      return (
+                        <g transform={`translate(${x},${y})`}>
+                          <text
+                            x={0}
+                            y={0}
+                            dy={14}
+                            textAnchor="middle"
+                            fill="#334155"
+                            fontSize={11.5}
+                            fontWeight={600}
+                          >
+                            <tspan x="0" dy="14">
+                              {line1}
+                            </tspan>
+                            {line2 && (
+                              <tspan x="0" dy="15" fill="#64748b" fontWeight={600}>
+                                {line2}
+                              </tspan>
+                            )}
+                          </text>
+                        </g>
+                      );
+                    }}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    domain={[0, (dataMax) => Math.ceil(dataMax + 2)]}
+                    tick={AXIS_TICK_STYLE}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    cursor={{ fill: '#f8fafc' }}
+                    content={
+                      <ReliabilityTooltip valueLabel="Number of Breakdowns" />
+                    }
+                  />
+                  <Bar
+                    dataKey="breakdowns"
+                    name="Number of Breakdowns"
+                    fill={CHART_COLORS.rose}
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={48}
+                  >
+                    <LabelList
+                      dataKey="breakdowns"
+                      position="top"
+                      offset={6}
+                      style={{ fill: '#0f172a', fontSize: 12, fontWeight: 700 }}
+                    />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <ChartEmptyState reason="No machine breakdown records are available." />
+          )}
+        </section>
+
+        {/* Graph: Machine Downtime Analysis (Vertical Column Chart - 12 Months) */}
+        <section className="xl:col-span-6 bg-white rounded-2xl border border-[#e8eef5] shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-6 flex flex-col justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 mb-5 border-b border-[#f1f5f9]">
+            <div>
+              <h3 className="text-[15px] font-bold text-[#0f172a] tracking-tight">
+                Machine Downtime Analysis
+              </h3>
+              <p className="text-xs text-[#64748b] mt-0.5">
+                Monthly total machine downtime in hours.
+              </p>
+            </div>
+
+            <InlineLegend
+              items={[{ label: 'Downtime Hours', color: CHART_COLORS.amber }]}
+            />
+          </div>
+
+          {monthlyDowntimeData.length > 0 ? (
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={monthlyDowntimeData}
+                  margin={{ top: 24, right: 16, left: -8, bottom: 4 }}
+                >
+                  <CartesianGrid stroke="#f1f5f9" vertical={false} />
+                  <XAxis
+                    dataKey="month"
+                    interval={0}
+                    tickFormatter={(val) => String(val).slice(0, 3)}
+                    tick={AXIS_TICK_STYLE}
+                    axisLine={{ stroke: '#e2e8f0' }}
+                    tickLine={false}
+                    dy={6}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    domain={[0, (dataMax) => Math.ceil(dataMax + 6)]}
+                    tick={AXIS_TICK_STYLE}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => `${v}h`}
+                  />
+                  <Tooltip
+                    cursor={{ fill: '#f8fafc' }}
+                    content={
+                      <ReliabilityTooltip
+                        valueLabel="Downtime"
+                        unitLabel="hrs"
+                      />
+                    }
+                  />
+                  <Bar
+                    dataKey="downtimeHours"
+                    name="Downtime Hours"
+                    fill={CHART_COLORS.amber}
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={36}
+                  >
+                    <LabelList
+                      dataKey="downtimeHours"
+                      position="top"
+                      offset={6}
+                      style={{ fill: '#0f172a', fontSize: 11.5, fontWeight: 700 }}
+                    />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <ChartEmptyState reason="No machine downtime records are available." />
+          )}
+        </section>
+      </div>
+
+      {/* Graph: Production Performance – Target vs Actual (Grouped Vertical Column Chart) */}
+      <section className="bg-white rounded-2xl border border-[#e8eef5] shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-6">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 mb-5 border-b border-[#f1f5f9]">
+          <div>
+            <h3 className="text-[15px] font-bold text-[#0f172a] tracking-tight">
+              Production Performance
+            </h3>
+            <p className="text-xs text-[#64748b] mt-0.5">
+              Monthly target vs actual production.
+            </p>
+          </div>
+
+          <InlineLegend
+            items={[
+              { label: 'Target Production', color: '#cbd5e1' },
+              { label: 'Actual Production', color: CHART_COLORS.primary },
+            ]}
+          />
+        </div>
+
+        {monthlyProductionPerformance.length > 0 ? (
+          <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
-                data={shiftComparisonData}
-                barGap={8}
-                margin={{ top: 4, right: 6, left: -12, bottom: 0 }}
+                data={monthlyProductionPerformance}
+                barGap={4}
+                barCategoryGap="22%"
+                margin={{ top: 12, right: 16, left: -6, bottom: 4 }}
               >
                 <CartesianGrid stroke="#f1f5f9" vertical={false} />
                 <XAxis
-                  dataKey="shift"
+                  dataKey="month"
+                  interval={0}
+                  tickFormatter={(val) => String(val).slice(0, 3)}
                   tick={AXIS_TICK_STYLE}
                   axisLine={{ stroke: '#e2e8f0' }}
                   tickLine={false}
                   dy={6}
                 />
                 <YAxis
-                  yAxisId="left"
-                  tickFormatter={(v) => (v === 0 ? '0' : `${(v / 1000).toFixed(0)}k`)}
+                  allowDecimals={false}
+                  tickFormatter={(v) =>
+                    v === 0
+                      ? '0'
+                      : `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`
+                  }
                   tick={AXIS_TICK_STYLE}
                   axisLine={false}
                   tickLine={false}
                 />
-                <YAxis
-                  yAxisId="right"
-                  orientation="right"
-                  tick={{ fill: '#94a3b8', fontSize: 11, fontWeight: 500 }}
-                  axisLine={false}
-                  tickLine={false}
+                <Tooltip
+                  cursor={{ fill: '#f8fafc' }}
+                  content={<ProductionPerformanceTooltip />}
                 />
                 <Bar
-                  yAxisId="left"
-                  dataKey="Actual"
-                  name="Good Parts"
-                  fill={CHART_COLORS.emerald}
+                  dataKey="targetProduction"
+                  name="Target Production"
+                  fill="#cbd5e1"
                   radius={[4, 4, 0, 0]}
-                  barSize={20}
+                  maxBarSize={22}
                 />
                 <Bar
-                  yAxisId="right"
-                  dataKey="Rejected"
-                  name="Rejected Parts"
-                  fill={CHART_COLORS.rose}
+                  dataKey="actualProduction"
+                  name="Actual Production"
+                  fill={CHART_COLORS.primary}
                   radius={[4, 4, 0, 0]}
-                  barSize={20}
+                  maxBarSize={22}
                 />
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </section>
-      </div>
+        ) : (
+          <ChartEmptyState reason="No monthly production performance data is available." />
+        )}
+      </section>
 
       {/* Graphs 4, 5 & 6: Three Enterprise Donut Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

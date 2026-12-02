@@ -1,11 +1,4 @@
-// Sample user data and role definitions for User Management (frontend-only state for now)
-
-export const USER_ROLES = [
-  'Admin',
-  'Engineer',
-  'Technician',
-  'Production Engineer',
-];
+import apiClient from '../../services/api';
 
 export const USER_DEPARTMENTS = [
   'Administration',
@@ -16,85 +9,70 @@ export const USER_DEPARTMENTS = [
   'Electrical & Controls',
 ];
 
-export const initialUsers = [
-  {
-    employeeId: 'SG-EMP-001',
-    fullName: 'Rajesh Kumar',
-    email: 'rajesh.kumar@sankogosei.com',
-    phoneNumber: '+91 98201 44510',
-    department: 'Administration',
-    role: 'Admin',
-    status: 'Active',
-    createdAt: '10 Jan 2026',
-  },
-  {
-    employeeId: 'SG-EMP-002',
-    fullName: 'Karan Mehta',
-    email: 'karan.mehta@sankogosei.com',
-    phoneNumber: '+91 98204 51238',
-    department: 'Maintenance',
-    role: 'Engineer',
-    status: 'Active',
-    createdAt: '18 Feb 2026',
-  },
-  {
-    employeeId: 'SG-EMP-003',
-    fullName: 'Suresh Nair',
-    email: 'suresh.nair@sankogosei.com',
-    phoneNumber: '+91 98192 67321',
-    department: 'Maintenance',
-    role: 'Technician',
-    status: 'Active',
-    createdAt: '05 Mar 2026',
-  },
-  {
-    employeeId: 'SG-EMP-004',
-    fullName: 'Priya Deshmukh',
-    email: 'priya.deshmukh@sankogosei.com',
-    phoneNumber: '+91 98215 88940',
-    department: 'Production',
-    role: 'Production Engineer',
-    status: 'Active',
-    createdAt: '22 Apr 2026',
-  },
-  {
-    employeeId: 'SG-EMP-005',
-    fullName: 'Rohan Sharma',
-    email: 'rohan.sharma@sankogosei.com',
-    phoneNumber: '+91 98330 29415',
-    department: 'Tool Room',
-    role: 'Engineer',
-    status: 'Active',
-    createdAt: '14 May 2026',
-  },
-  {
-    employeeId: 'SG-EMP-006',
-    fullName: 'Vikram Singh',
-    email: 'vikram.singh@sankogosei.com',
-    phoneNumber: '+91 98674 12098',
-    department: 'Electrical & Controls',
-    role: 'Technician',
-    status: 'Inactive',
-    createdAt: '03 Jun 2026',
-  },
-  {
-    employeeId: 'SG-EMP-007',
-    fullName: 'Ananya Joshi',
-    email: 'ananya.joshi@sankogosei.com',
-    phoneNumber: '+91 98208 77432',
-    department: 'Production',
-    role: 'Production Engineer',
-    status: 'Active',
-    createdAt: '19 Jul 2026',
-  },
-  {
-    employeeId: 'SG-EMP-008',
-    fullName: 'Amit Verma',
-    email: 'amit.verma@sankogosei.com',
-    phoneNumber: '+91 98195 33041',
-    department: 'Quality & Process',
-    role: 'Technician',
-    status: 'Inactive',
-    createdAt: '28 Aug 2026',
-  },
-];
+// Empty fallback array preserved for import compatibility (no mock employee records)
+export const initialUsers = [];
+
+// GET /api/users -> fetch all employees from SankoDB
+export const getUsers = async (params = {}) => {
+  const searchParams = new URLSearchParams();
+
+  if (params.search?.trim()) {
+    searchParams.set('search', params.search.trim());
+  }
+  if (params.role && params.role !== 'All Roles') {
+    searchParams.set('role', params.role);
+  }
+  if (params.roleId) {
+    searchParams.set('roleId', String(params.roleId));
+  }
+  if (params.status && params.status !== 'All Status') {
+    searchParams.set('status', params.status);
+  }
+
+  const queryString = searchParams.toString();
+  const endpoint = queryString ? `/api/users?${queryString}` : '/api/users';
+
+  const response = await apiClient.get(endpoint);
+  return Array.isArray(response?.users) ? response.users : [];
+};
+
+// GET /api/users/:id -> fetch single employee by database userId
+export const getUserById = async (id) => {
+  const response = await apiClient.get(`/api/users/${id}`);
+  return response?.user || null;
+};
+
+// GET /api/users/roles -> fetch available roles from dbo.roles
+export const getUserRoles = async () => {
+  const response = await apiClient.get('/api/users/roles');
+  return Array.isArray(response?.roles) ? response.roles : [];
+};
+
+// POST /api/users -> create a new employee
+export const createUser = async (data) => {
+  return apiClient.post('/api/users', data);
+};
+
+// PUT /api/users/:id -> update employee profile, role, status, and optional password
+export const updateUser = async (id, data) => {
+  return apiClient.put(`/api/users/${id}`, data);
+};
+
+// PATCH /api/users/:id/status -> activate or deactivate employee account
+export const updateUserStatus = async (id, status) => {
+  return apiClient.request(`/api/users/${id}/status`, {
+    method: 'PATCH',
+    body: { status },
+  });
+};
+
+export const userService = {
+  getUsers,
+  getUserById,
+  getUserRoles,
+  createUser,
+  updateUser,
+  updateUserStatus,
+};
+
+export default userService;

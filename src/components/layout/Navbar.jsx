@@ -2,11 +2,12 @@ import { useState, useRef, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Menu, ChevronDown, User, Settings, LogOut } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { defaultUser } from '../../features/auth/authService';
 
 const pageTitles = {
   '/dashboard': 'Dashboard',
   '/machines': 'Machine Status',
+  '/machines/checksheet': 'Daily Checksheet',
+  '/machines/pm-checksheet': 'PM Checksheet',
   '/breakdowns': 'Breakdown Management',
   '/breakdowns/rca': 'RCA Management',
   '/breakdowns/rca/form': 'RCA Report Form',
@@ -31,10 +32,8 @@ const pageTitles = {
 const Navbar = ({ onOpenMobileSidebar }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, activeRole, switchRole, logout } = useAuth();
+  const { user, logout } = useAuth();
 
-  const currentUser = user || defaultUser;
-  const roleOptions = ['Admin', 'Engineer', 'Technician', 'Production Engineer'];
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const profileRef = useRef(null);
 
@@ -50,10 +49,10 @@ const Navbar = ({ onOpenMobileSidebar }) => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setIsProfileOpen(false);
-    logout();
-    navigate('/login');
+    await logout();
+    navigate('/login', { replace: true });
   };
 
   return (
@@ -84,14 +83,14 @@ const Navbar = ({ onOpenMobileSidebar }) => {
             className="flex items-center gap-3 py-1 px-1.5 rounded-full hover:bg-[#f8fafc] transition-colors cursor-pointer"
           >
             <div className="w-9 h-9 rounded-full bg-[#0b57d0] text-white font-bold text-xs flex items-center justify-center shadow-[0_4px_10px_rgba(11,87,208,0.22)]">
-              {currentUser.initials}
+              {user?.initials || 'U'}
             </div>
             <div className="hidden sm:flex flex-col items-start text-left">
               <span className="text-[13px] font-bold text-[#0f172a] leading-tight">
-                {currentUser.name}
+                {user?.name || ''}
               </span>
               <span className="text-[11px] font-medium text-[#64748b] leading-tight mt-0.5">
-                {currentUser.role}
+                {user?.role || ''}
               </span>
             </div>
             <ChevronDown className="w-4 h-4 text-[#64748b] ml-0.5" />
@@ -100,36 +99,15 @@ const Navbar = ({ onOpenMobileSidebar }) => {
           {isProfileOpen && (
             <div className="absolute right-0 mt-3 w-60 bg-white rounded-2xl shadow-[0_20px_50px_rgba(15,23,42,0.12)] border border-[#edf1f7] overflow-hidden z-50">
               <div className="p-4 bg-[#f8fafc] border-b border-[#edf1f7]">
-                <p className="text-sm font-bold text-[#0f172a]">{currentUser.name}</p>
-                <p className="text-xs text-[#64748b]">{currentUser.email}</p>
-                <span className="inline-block mt-2 px-2.5 py-0.5 text-[10.5px] font-bold rounded-md bg-[#0b57d0]/10 text-[#0b57d0]">
-                  {currentUser.plant}
-                </span>
-              </div>
-
-              <div className="p-2.5 border-b border-[#edf1f7]">
-                <p className="px-1.5 text-[10px] font-bold uppercase tracking-wider text-[#94a3b8] mb-1.5">
-                  Switch Role View
+                <p className="text-sm font-bold text-[#0f172a]">{user?.name || ''}</p>
+                <p className="text-xs text-[#64748b]">
+                  {user?.email || user?.employeeCode || ''}
                 </p>
-                <div className="grid grid-cols-2 gap-1">
-                  {roleOptions.map((role) => (
-                    <button
-                      key={role}
-                      type="button"
-                      onClick={() => {
-                        switchRole(role);
-                        setIsProfileOpen(false);
-                      }}
-                      className={`px-2 py-1.5 rounded-lg text-[11px] font-bold text-left truncate transition-colors cursor-pointer ${
-                        activeRole === role
-                          ? 'bg-[#0b57d0] text-white'
-                          : 'bg-[#f3f6fb] text-[#475569] hover:bg-[#eef4ff] hover:text-[#0b57d0]'
-                      }`}
-                    >
-                      {role}
-                    </button>
-                  ))}
-                </div>
+                {user?.plant && (
+                  <span className="inline-block mt-2 px-2.5 py-0.5 text-[10.5px] font-bold rounded-md bg-[#0b57d0]/10 text-[#0b57d0]">
+                    {user.plant}
+                  </span>
+                )}
               </div>
 
               <div className="p-1.5 space-y-0.5">

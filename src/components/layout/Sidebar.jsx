@@ -47,6 +47,18 @@ const mainMenus = [
         permission: 'machines.view_status',
       },
       {
+        name: 'Checksheet',
+        path: '/machines/checksheet',
+        icon: ClipboardList,
+        permission: 'machines.view_status',
+      },
+      {
+        name: 'PM Checksheet',
+        path: '/machines/pm-checksheet',
+        icon: FileText,
+        permission: 'machines.view_status',
+      },
+      {
         name: 'Breakdown Management',
         path: '/breakdowns',
         icon: AlertTriangle,
@@ -56,7 +68,7 @@ const mainMenus = [
         name: 'RCA Management',
         path: '/breakdowns/rca',
         icon: FileText,
-        permission: 'breakdowns.submit_rca',
+        anyPermissions: ['breakdowns.submit_rca', 'breakdowns.close'],
       },
     ],
   },
@@ -100,7 +112,7 @@ const mainMenus = [
         name: 'PM Failure Review',
         path: '/pm/failure-review',
         icon: ShieldCheck,
-        permission: 'admin.manage_users',
+        permission: 'pm.review_checklist',
       },
     ],
   },
@@ -144,23 +156,28 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen })
   const navigate = useNavigate();
   const { hasPermission, logout } = useAuth();
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setIsMobileOpen(false);
-    logout();
-    navigate('/login');
+    await logout();
+    navigate('/login', { replace: true });
+  };
+
+  const isItemPermitted = (item) => {
+    if (Array.isArray(item.anyPermissions) && item.anyPermissions.length > 0) {
+      return item.anyPermissions.some((key) => hasPermission(key));
+    }
+    return hasPermission(item.permission);
   };
 
   const visibleMenus = mainMenus
     .map((menu) => {
       if (menu.subMenus) {
-        const allowedSubMenus = menu.subMenus.filter((sub) =>
-          hasPermission(sub.permission)
-        );
+        const allowedSubMenus = menu.subMenus.filter(isItemPermitted);
         return allowedSubMenus.length > 0
           ? { ...menu, subMenus: allowedSubMenus }
           : null;
       }
-      return hasPermission(menu.permission) ? menu : null;
+      return isItemPermitted(menu) ? menu : null;
     })
     .filter(Boolean);
 

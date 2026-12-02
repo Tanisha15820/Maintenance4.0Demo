@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Shield,
   Users,
@@ -15,7 +15,7 @@ import {
   ALL_PERMISSION_KEYS,
   initialRoles,
 } from './roleService';
-import { initialUsers } from '../users/userService';
+import { getUsers } from '../users/userService';
 import Modal from '../../components/common/Modal';
 
 const roleAccentStyle = (roleName) => {
@@ -69,9 +69,35 @@ const RolesPermissions = () => {
   // Confirmation Modal State (shown before saving permission changes)
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
 
-  // Count assigned users from User Management dummy data
+  // Live employees loaded from backend to display accurate assigned user counts
+  const [employees, setEmployees] = useState([]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadEmployees = async () => {
+      try {
+        const list = await getUsers();
+        if (isMounted) {
+          setEmployees(list);
+        }
+      } catch {
+        if (isMounted) {
+          setEmployees([]);
+        }
+      }
+    };
+
+    loadEmployees();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Count assigned users from backend employee records
   const getAssignedUserCount = (roleName) =>
-    initialUsers.filter((u) => u.role === roleName).length;
+    employees.filter((u) => (u.roleName || u.role) === roleName).length;
 
   const handleOpenAddModal = () => {
     setEditorMode('add');

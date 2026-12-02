@@ -9,6 +9,8 @@ import Login from '../features/auth/Login';
 import Dashboard from '../features/dashboard/Dashboard';
 import MachineStatus from '../features/machines/MachineStatus';
 import MachineDetails from '../features/machines/MachineDetails';
+import DailyChecksheet from '../features/machines/DailyChecksheet';
+import PMChecksheet from '../features/machines/PMChecksheet';
 import BreakdownManagement from '../features/breakdowns/BreakdownManagement';
 import RCAManagement from '../features/breakdowns/RCAManagement';
 import RCAForm from '../features/breakdowns/RCAForm';
@@ -26,12 +28,17 @@ import ToolDetails from '../features/tools/ToolDetails';
 import UserManagement from '../features/users/UserManagement';
 import RolesPermissions from '../features/roles/RolesPermissions';
 
-// Route-level permission guard matching Roles & Permissions
-const PermissionRoute = ({ permission, children }) => {
+// Route-level permission guard driven by backend permissions in AuthContext
+const PermissionRoute = ({ permission, anyPermissions, children }) => {
   const { activeRole, hasPermission } = useAuth();
   const navigate = useNavigate();
 
-  if (hasPermission(permission)) {
+  const isAllowed =
+    Array.isArray(anyPermissions) && anyPermissions.length > 0
+      ? anyPermissions.some((key) => hasPermission(key))
+      : hasPermission(permission);
+
+  if (isAllowed) {
     return children;
   }
 
@@ -42,8 +49,9 @@ const PermissionRoute = ({ permission, children }) => {
       </div>
       <h3 className="text-lg font-extrabold text-[#0f172a]">Access Restricted</h3>
       <p className="text-xs sm:text-sm text-[#64748b] mt-2 leading-relaxed">
-        Your current role (<strong>{activeRole}</strong>) does not have permission to view
-        this page. Contact an Administrator or switch roles from the profile menu.
+        Your assigned role (<strong>{activeRole || 'Employee'}</strong>) does not have
+        permission to view this page. Please contact an Administrator if you require
+        access.
       </p>
       <button
         type="button"
@@ -66,7 +74,14 @@ const AppRoutes = () => (
     {/* Protected Dashboard Routes */}
     <Route element={<ProtectedRoute />}>
       <Route element={<DashboardLayout />}>
-        <Route path="/dashboard" element={<Dashboard />} />
+        <Route
+          path="/dashboard"
+          element={
+            <PermissionRoute permission="dashboard.view">
+              <Dashboard />
+            </PermissionRoute>
+          }
+        />
         <Route
           path="/machines"
           element={
@@ -84,6 +99,22 @@ const AppRoutes = () => (
           }
         />
         <Route
+          path="/machines/checksheet"
+          element={
+            <PermissionRoute permission="machines.view_status">
+              <DailyChecksheet />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/machines/pm-checksheet"
+          element={
+            <PermissionRoute permission="machines.view_status">
+              <PMChecksheet />
+            </PermissionRoute>
+          }
+        />
+        <Route
           path="/breakdowns"
           element={
             <PermissionRoute permission="breakdowns.view">
@@ -94,7 +125,9 @@ const AppRoutes = () => (
         <Route
           path="/breakdowns/rca"
           element={
-            <PermissionRoute permission="breakdowns.submit_rca">
+            <PermissionRoute
+              anyPermissions={['breakdowns.submit_rca', 'breakdowns.close']}
+            >
               <RCAManagement />
             </PermissionRoute>
           }
@@ -110,7 +143,9 @@ const AppRoutes = () => (
         <Route
           path="/breakdowns/rca/report"
           element={
-            <PermissionRoute permission="breakdowns.submit_rca">
+            <PermissionRoute
+              anyPermissions={['breakdowns.submit_rca', 'breakdowns.close']}
+            >
               <RCAReportView />
             </PermissionRoute>
           }
@@ -142,7 +177,7 @@ const AppRoutes = () => (
         <Route
           path="/pm/checklist"
           element={
-            <PermissionRoute permission="pm.fill_checklist">
+            <PermissionRoute permission="pm.view_calendar">
               <PMChecklist />
             </PermissionRoute>
           }
@@ -158,7 +193,7 @@ const AppRoutes = () => (
         <Route
           path="/pm/failure-review"
           element={
-            <PermissionRoute permission="admin.manage_users">
+            <PermissionRoute permission="pm.review_checklist">
               <PMFailureReview />
             </PermissionRoute>
           }
@@ -166,7 +201,7 @@ const AppRoutes = () => (
         <Route
           path="/pm/failure-review/report"
           element={
-            <PermissionRoute permission="admin.manage_users">
+            <PermissionRoute permission="pm.review_checklist">
               <PMFailureReportView />
             </PermissionRoute>
           }

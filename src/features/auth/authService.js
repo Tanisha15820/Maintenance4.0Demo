@@ -1,42 +1,83 @@
-import { loadFromStorage, saveToStorage, removeFromStorage } from '../../utils/storage';
+import apiClient from '../../services/api';
+import {
+  AUTH_TOKEN_KEY,
+  getToken,
+  saveToken,
+  clearToken,
+} from '../../utils/storage';
 
-const AUTH_USER_STORAGE_KEY = 'sanko_gosei_auth_user_v1';
-const AUTH_LOGGED_OUT_KEY = 'sanko_gosei_logged_out_v1';
+// Preserved as null only so existing Navbar import compiles until Navbar is updated
+export const defaultUser = null;
 
-export const defaultUser = {
-  userId: 'RK-001',
-  name: 'Rajesh Kumar',
-  initials: 'RK',
-  role: 'Maintenance Head',
-  email: 'rajesh.kumar@sankogosei.com',
-  plant: 'Plant-1 • Maintenance 4.0',
+export { AUTH_TOKEN_KEY, getToken, saveToken, clearToken };
+
+// POST /api/auth/login -> { success, message, token, user, role, permissions }
+export const login = async (employeeCode, password, rememberMe = false) => {
+  const shouldRemember = Boolean(rememberMe);
+
+  const response = await apiClient.post('/api/auth/login', {
+    employeeCode: employeeCode?.trim(),
+    password,
+    rememberMe: shouldRemember,
+  });
+
+  if (response?.token) {
+    saveToken(response.token, shouldRemember);
+  }
+
+  return response;
 };
 
-// Future backend integration: replace with real auth API calls
-export const authService = {
-  getSession() {
-    const isLoggedOut = loadFromStorage(AUTH_LOGGED_OUT_KEY, false);
-    if (isLoggedOut) {
-      return { isAuthenticated: false, user: null };
+// GET /api/auth/me -> { success, user, role, permissions }
+export const getMe = async () => {
+  const token = getToken();
+
+  if (!token) {
+    const error = new Error('Authentication token is missing.');
+    error.statusCode = 401;
+    throw error;
+  }
+
+  return apiClient.get('/api/auth/me', { token });
+};
+
+// POST /api/auth/logout -> clears token from both storages even if API request fails
+export const logout = async () => {
+  const token = getToken();
+
+  try {
+    if (token) {
+      return await apiClient.post('/api/auth/logout', undefined, { token });
     }
-    const savedUser = loadFromStorage(AUTH_USER_STORAGE_KEY, defaultUser);
-    return { isAuthenticated: true, user: savedUser };
-  },
 
-  login({ userId, rememberMe = false } = {}) {
-    const user = {
-      ...defaultUser,
-      userId: userId?.trim() || defaultUser.userId,
-      rememberMe,
+    return {
+      success: true,
+      message: 'Logged out successfully.',
     };
-    saveToStorage(AUTH_USER_STORAGE_KEY, user);
-    removeFromStorage(AUTH_LOGGED_OUT_KEY);
-    return { isAuthenticated: true, user };
-  },
-
-  logout() {
-    removeFromStorage(AUTH_USER_STORAGE_KEY);
-    saveToStorage(AUTH_LOGGED_OUT_KEY, true);
-    return { isAuthenticated: false, user: null };
-  },
+  } catch {
+    return {
+      success: true,
+      message: 'Logged out locally.',
+    };
+  } finally {
+    clearToken();
+  }
 };
+
+// Non-mock session check preserved until AuthContext is connected in Step 3
+const getSession = () => ({
+  isAuthenticated: Boolean(getToken()),
+  user: null,
+});
+
+export const authService = {
+  login,
+  getMe,
+  logout,
+  getToken,
+  saveToken,
+  clearToken,
+  getSession,
+};
+
+export default authService;

@@ -1,85 +1,159 @@
-import { createContext, useContext, useState } from 'react';
-import { authService } from '../features/auth/authService';
-import { initialRoles } from '../features/roles/roleService';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  authService,
+  clearToken,
+  getMe,
+  getToken,
+} from '../features/auth/authService';
 
 const AuthContext = createContext(null);
 
-const ROLE_PROFILES = {
-  Admin: {
-    userId: 'RK-001',
-    name: 'Rajesh Kumar',
-    initials: 'RK',
-    role: 'Admin',
-    email: 'rajesh.kumar@sankogosei.com',
-    plant: 'Plant-1 • Maintenance 4.0',
-  },
-  Engineer: {
-    userId: 'KM-014',
-    name: 'Karan Mehta',
-    initials: 'KM',
-    role: 'Engineer',
-    email: 'karan.mehta@sankogosei.com',
-    plant: 'Plant-1 • Maintenance Engineering',
-  },
-  Technician: {
-    userId: 'SN-028',
-    name: 'Suresh Nair',
-    initials: 'SN',
-    role: 'Technician',
-    email: 'suresh.nair@sankogosei.com',
-    plant: 'Plant-1 • Shopfloor Maintenance',
-  },
-  'Production Engineer': {
-    userId: 'PD-019',
-    name: 'Priya Deshmukh',
-    initials: 'PD',
-    role: 'Production Engineer',
-    email: 'priya.deshmukh@sankogosei.com',
-    plant: 'Plant-1 • Production Control',
-  },
+// Build 1-2 character avatar initials from the employee's full name or code
+const getInitials = (fullName, employeeCode) => {
+  const cleanName = fullName?.trim();
+  if (cleanName) {
+    const parts = cleanName.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return cleanName.slice(0, 2).toUpperCase();
+  }
+
+  const cleanCode = employeeCode?.trim();
+  if (cleanCode) {
+    return cleanCode.slice(0, 2).toUpperCase();
+  }
+
+  return 'U';
 };
 
-const getRolePermissions = (roleName) => {
-  const matched = initialRoles.find((r) => r.name === roleName);
-  return matched ? matched.permissions : initialRoles[0].permissions;
+// Keep all backend user fields intact while adding UI display aliases used across pages
+const normalizeUser = (backendUser, backendRole) => {
+  if (!backendUser) return null;
+
+  const roleName = backendRole?.roleName || backendUser.roleName || '';
+  const fullName = backendUser.fullName || '';
+
+  return {
+    ...backendUser,
+    name: fullName || backendUser.employeeCode || '',
+    initials: getInitials(fullName, backendUser.employeeCode),
+    role: roleName,
+    plant: backendUser.plant || backendUser.department || '',
+  };
 };
 
 export const AuthProvider = ({ children }) => {
-  const [session, setSession] = useState(() => authService.getSession());
-  const [activeRole, setActiveRole] = useState('Admin');
+  const [user, setUser] = useState(null);
+  const [role, setRole] = useState(null);
+  const [permissions, setPermissions] = useState([]);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isLoading, setIsLoading] = useState(() => Boolean(getToken()));
 
-  const login = (credentials) => {
-    const nextSession = authService.login(credentials);
-    setSession(nextSession);
-    return nextSession;
+  const resetAuthState = useCallback(() => {
+    setUser(null);
+    setRole(null);
+    setPermissions([]);
+    setIsAuthenticated(false);
+  }, []);
+
+  const applyAuthPayload = useCallback((payload) => {
+    const nextRole = payload?.role || null;
+    const nextUser = normalizeUser(payload?.user, nextRole);
+    const nextPermissions = Array.isArray(payload?.permissions)
+      ? payload.permissions
+      : [];
+
+    setUser(nextUser);
+    setRole(nextRole);
+    setPermissions(nextPermissions);
+    setIsAuthenticated(Boolean(nextUser));
+  }, []);
+
+  // Restore session from saved JWT on initial application load
+  useEffect(() => {
+    const token = getToken();
+
+    if (!token) {
+      return undefined;
+    }
+
+    let isMounted = true;
+
+    const restoreSession = async () => {
+      try {
+        const response = await getMe();
+        if (isMounted) {
+          applyAuthPayload(response);
+        }
+      } catch {
+        clearToken();
+        if (isMounted) {
+          resetAuthState();
+        }
+      } finally {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    restoreSession();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [applyAuthPayload, resetAuthState]);
+
+  // Authenticate employee via backend and update context only on success
+  const login = async (employeeCodeOrCredentials, passwordArg, rememberMeArg = false) => {
+    const isObjectArg =
+      employeeCodeOrCredentials !== null &&
+      typeof employeeCodeOrCredentials === 'object';
+
+    const employeeCode = isObjectArg
+      ? employeeCodeOrCredentials.employeeCode ?? employeeCodeOrCredentials.userId
+      : employeeCodeOrCredentials;
+    const password = isObjectArg
+      ? employeeCodeOrCredentials.password
+      : passwordArg;
+    const rememberMe = isObjectArg
+      ? Boolean(employeeCodeOrCredentials.rememberMe)
+      : Boolean(rememberMeArg);
+
+    const response = await authService.login(employeeCode, password, rememberMe);
+    applyAuthPayload(response);
+    return response;
   };
 
-  const logout = () => {
-    const nextSession = authService.logout();
-    setSession(nextSession);
-  };
-
-  const switchRole = (roleName) => {
-    if (ROLE_PROFILES[roleName]) {
-      setActiveRole(roleName);
+  // Invalidate token on backend and always reset local auth state
+  const logout = async () => {
+    try {
+      await authService.logout();
+    } finally {
+      resetAuthState();
     }
   };
 
-  const roleProfile = ROLE_PROFILES[activeRole] || ROLE_PROFILES.Admin;
-  const activeUser = session.user
-    ? { ...session.user, ...roleProfile }
-    : roleProfile;
-  const permissions = getRolePermissions(activeRole);
-  const hasPermission = (permissionKey) =>
-    !permissionKey || permissions.includes(permissionKey);
+  // Check permissions strictly against the backend permissions array
+  const hasPermission = useCallback(
+    (permissionKey) => {
+      if (!permissionKey) return true;
+      return permissions.includes(permissionKey);
+    },
+    [permissions]
+  );
+
+  const activeRole = role?.roleName || user?.roleName || null;
 
   return (
     <AuthContext.Provider
       value={{
-        isAuthenticated: session.isAuthenticated,
-        user: activeUser,
+        isAuthenticated,
+        isLoading,
+        user,
+        role,
         activeRole,
-        switchRole,
         permissions,
         hasPermission,
         login,
