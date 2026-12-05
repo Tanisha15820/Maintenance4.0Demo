@@ -14,7 +14,10 @@ import {
   Layers,
 } from 'lucide-react';
 import {
+  EQUIPMENT_TYPES,
+  CATEGORY_FIELDS,
   machineProfiles,
+  auxiliarySpecs,
   machineMaintenanceHistory,
   machineRecentBreakdowns,
 } from './machineService';
@@ -23,18 +26,32 @@ import StatusBadge from '../../components/common/StatusBadge';
 import TablePagination from '../../components/common/TablePagination';
 import { usePagination } from '../../hooks/usePagination';
 
+const INJECTION = 'Injection Moulding Machine';
+
 const buildMachineProfile = (item) => {
   const known = machineProfiles[item.id];
+  // Non-injection equipment (twin loaders, dryers) has no stroke/cycle telemetry
+  if (item.equipmentType && item.equipmentType !== INJECTION) {
+    return {
+      ...item,
+      status: item.status || 'Running',
+      runningHours: item.runningHours || '0 hrs',
+      availability: item.uptime || '—',
+    };
+  }
   if (known) {
     return {
       ...known,
+      ...item,
       name: item.name || known.name,
       line: item.line || known.line,
       status: item.status || known.status,
       runningHours: item.runningHours || known.runningHours,
+      availability: item.uptime || known.availability,
     };
   }
   return {
+    ...item,
     id: item.id,
     name: item.name,
     line: item.line,
@@ -73,6 +90,57 @@ const MachineDetails = () => {
   );
   const selectedId = matchedProfile.id;
   const machine = matchedProfile;
+  const equipmentType = machine.equipmentType || INJECTION;
+  const isInjection = equipmentType === INJECTION;
+  const hasCategory = (CATEGORY_FIELDS[equipmentType] || []).includes('category');
+
+  const registerFields = [
+    ['Machine ID', machine.id],
+    ['Machine Name', machine.name],
+    ...(hasCategory ? [['Category', machine.category]] : []),
+    ['Model', machine.model],
+    ['Make', machine.make],
+    ['Type', machine.type],
+    ['Serial No', machine.serialNo],
+    ['Year of Manufacture', machine.yearOfManufacture],
+    ['Installation Date', machine.installationDate],
+    ['Max Connected Load', machine.maxLoad],
+    ['Master List Section', equipmentType],
+    ['Production Line', machine.line],
+  ];
+  const specFields = isInjection
+    ? [
+        ...registerFields,
+        ['Clamping Force', machine.clampingForce],
+        ['Screw Diameter', machine.screwDiameter],
+        ['Max Shot Weight', machine.maxShotWeight],
+        ['Drive / Motor Rating', machine.motorRating],
+        ['Hydraulic / Barrel Temp', machine.oilTemp],
+      ]
+    : [...registerFields, ...(auxiliarySpecs[equipmentType] || [])];
+
+  const telemetryRows = isInjection
+    ? [
+        [Thermometer, 'Barrel Heater Zones (1-4)', 'Normal (220°C)', true],
+        [Zap, 'Servo Clamping Pressure', '145 Bar • Stable'],
+        [Layers, 'Active Mold Tooling ID', 'MLD-SG-204 (4-Cavity)'],
+      ]
+    : [
+        [
+          Thermometer,
+          equipmentType === 'Hot Air Dryer' ? 'Process Air Temperature' : 'Vacuum Level',
+          equipmentType === 'Hot Air Dryer' ? 'Normal (80°C)' : 'Normal (-0.45 bar)',
+          true,
+        ],
+        [Zap, 'Current Load', machine.load || '—'],
+        [Layers, 'Assigned Production Line', machine.line],
+      ];
+
+  const rawCycles = parseInt(String(machine.cycleCounter || '').replace(/,/g, ''), 10) || 0;
+  const rawHours = parseInt(String(machine.runningHours || '').replace(/,/g, ''), 10) || 0;
+  const pmProgress = isInjection
+    ? Math.min(100, Math.round((rawCycles / 150000) * 100))
+    : Math.min(100, Math.round((rawHours / 4000) * 100));
 
   const handleMachineChange = (id) => {
     setSearchParams({ id });
@@ -102,7 +170,7 @@ const MachineDetails = () => {
               <StatusBadge status={machine.status} className="px-2.5 py-0.5 text-xs" />
             </div>
             <p className="text-xs font-medium text-[#64748b] mt-0.5">
-              {machine.line} • Sanko Gosei Smart Molding Unit
+              {equipmentType} • {machine.line}
             </p>
           </div>
         </div>
@@ -117,11 +185,21 @@ const MachineDetails = () => {
             onChange={(e) => handleMachineChange(e.target.value)}
             className="h-9 px-3 bg-[#f3f6fb] border border-[#d6deeb] rounded-xl text-xs font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0] cursor-pointer"
           >
-            {allProfiles.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.id} — {m.name}
-              </option>
-            ))}
+            {EQUIPMENT_TYPES.map((group) => {
+              const groupItems = allProfiles.filter(
+                (m) => (m.equipmentType || INJECTION) === group
+              );
+              if (groupItems.length === 0) return null;
+              return (
+                <optgroup key={group} label={group}>
+                  {groupItems.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id} — {m.name}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
           </select>
         </div>
       </div>
@@ -146,11 +224,15 @@ const MachineDetails = () => {
             <RefreshCw className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-xs font-semibold text-[#475569]">Stroke / Cycle Counter</p>
+            <p className="text-xs font-semibold text-[#475569]">
+              {isInjection ? 'Stroke / Cycle Counter' : 'Max Connected Load'}
+            </p>
             <h3 className="text-2xl font-extrabold text-[#0f172a] mt-0.5">
-              {machine.cycleCounter}
+              {isInjection ? machine.cycleCounter : machine.maxLoad}
             </h3>
-            <p className="text-[11px] font-medium text-[#94a3b8]">PM threshold: 150,000 shots</p>
+            <p className="text-[11px] font-medium text-[#94a3b8]">
+              {isInjection ? 'PM threshold: 150,000 shots' : `Make: ${machine.make}`}
+            </p>
           </div>
         </div>
 
@@ -163,7 +245,9 @@ const MachineDetails = () => {
             <h3 className="text-2xl font-extrabold text-[#0f172a] mt-0.5">
               {machine.availability}
             </h3>
-            <p className="text-[11px] font-medium text-[#94a3b8]">OEE Index: {machine.oee}</p>
+            <p className="text-[11px] font-medium text-[#94a3b8]">
+              {isInjection ? `OEE Index: ${machine.oee}` : 'Uptime index'}
+            </p>
           </div>
         </div>
 
@@ -172,11 +256,15 @@ const MachineDetails = () => {
             <Gauge className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-xs font-semibold text-[#475569]">Avg. Cycle Time</p>
+            <p className="text-xs font-semibold text-[#475569]">
+              {isInjection ? 'Avg. Cycle Time' : 'Current Load'}
+            </p>
             <h3 className="text-2xl font-extrabold text-[#0f172a] mt-0.5">
-              {machine.cycleTime}
+              {isInjection ? machine.cycleTime : machine.load || '—'}
             </h3>
-            <p className="text-[11px] font-medium text-[#94a3b8]">Oil Temp: {machine.oilTemp}</p>
+            <p className="text-[11px] font-medium text-[#94a3b8]">
+              {isInjection ? `Oil Temp: ${machine.oilTemp}` : `Last updated: ${machine.lastUpdated || '—'}`}
+            </p>
           </div>
         </div>
       </section>
@@ -198,38 +286,18 @@ const MachineDetails = () => {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-            <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-              <p className="text-xs font-medium text-[#64748b]">Machine ID</p>
-              <p className="text-sm font-extrabold text-[#0b57d0] mt-1">{machine.id}</p>
-            </div>
-            <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-              <p className="text-xs font-medium text-[#64748b]">Machine Name</p>
-              <p className="text-sm font-extrabold text-[#0f172a] mt-1">{machine.name}</p>
-            </div>
-            <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-              <p className="text-xs font-medium text-[#64748b]">Production Line</p>
-              <p className="text-sm font-extrabold text-[#0f172a] mt-1">{machine.line}</p>
-            </div>
-            <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-              <p className="text-xs font-medium text-[#64748b]">Clamping Force</p>
-              <p className="text-sm font-extrabold text-[#0f172a] mt-1">{machine.clampingForce}</p>
-            </div>
-            <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-              <p className="text-xs font-medium text-[#64748b]">Screw Diameter</p>
-              <p className="text-sm font-extrabold text-[#0f172a] mt-1">{machine.screwDiameter}</p>
-            </div>
-            <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-              <p className="text-xs font-medium text-[#64748b]">Max Shot Weight</p>
-              <p className="text-sm font-extrabold text-[#0f172a] mt-1">{machine.maxShotWeight}</p>
-            </div>
-            <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-              <p className="text-xs font-medium text-[#64748b]">Drive / Motor Rating</p>
-              <p className="text-sm font-extrabold text-[#0f172a] mt-1">{machine.motorRating}</p>
-            </div>
-            <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-              <p className="text-xs font-medium text-[#64748b]">Hydraulic / Barrel Temp</p>
-              <p className="text-sm font-extrabold text-[#0f172a] mt-1">{machine.oilTemp}</p>
-            </div>
+            {specFields.map(([label, value]) => (
+              <div key={label} className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
+                <p className="text-xs font-medium text-[#64748b]">{label}</p>
+                <p
+                  className={`text-sm font-extrabold mt-1 ${
+                    label === 'Machine ID' ? 'text-[#0b57d0]' : 'text-[#0f172a]'
+                  }`}
+                >
+                  {value || '—'}
+                </p>
+              </div>
+            ))}
             <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
               <p className="text-xs font-medium text-[#64748b]">Current Operational Status</p>
               <StatusBadge status={machine.status} className="px-2.5 py-0.5 text-xs mt-1" />
@@ -244,7 +312,9 @@ const MachineDetails = () => {
               <div>
                 <h3 className="text-lg font-extrabold text-[#0f172a]">Machine Status Overview</h3>
                 <p className="text-xs font-medium text-[#64748b] mt-0.5">
-                  Subsystem health &amp; stroke cycle utilization
+                  {isInjection
+                    ? 'Subsystem health & stroke cycle utilization'
+                    : 'Subsystem health & operating hours utilization'}
                 </p>
               </div>
               <span className="px-2.5 py-1 rounded-full bg-[#eef4ff] text-[#0b57d0] text-xs font-bold">
@@ -253,48 +323,34 @@ const MachineDetails = () => {
             </div>
 
             <div className="space-y-3.5">
-              <div className="p-3.5 rounded-xl bg-[#f4f7fb] flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <Thermometer className="w-4 h-4 text-[#0b57d0]" />
-                  <span className="text-xs font-semibold text-[#334155]">
-                    Barrel Heater Zones (1-4)
+              {telemetryRows.map(([Icon, label, value, badge]) => (
+                <div key={label} className="p-3.5 rounded-xl bg-[#f4f7fb] flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Icon className="w-4 h-4 text-[#0b57d0]" />
+                    <span className="text-xs font-semibold text-[#334155]">{label}</span>
+                  </div>
+                  <span
+                    className={
+                      badge
+                        ? 'text-xs font-bold text-[#15803d] bg-[#e8f8ef] px-2.5 py-0.5 rounded-full'
+                        : 'text-xs font-bold text-[#0f172a]'
+                    }
+                  >
+                    {value}
                   </span>
                 </div>
-                <span className="text-xs font-bold text-[#15803d] bg-[#e8f8ef] px-2.5 py-0.5 rounded-full">
-                  Normal (220°C)
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-[#f4f7fb] flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <Zap className="w-4 h-4 text-[#0b57d0]" />
-                  <span className="text-xs font-semibold text-[#334155]">
-                    Servo Clamping Pressure
-                  </span>
-                </div>
-                <span className="text-xs font-bold text-[#0f172a]">145 Bar • Stable</span>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-[#f4f7fb] flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <Layers className="w-4 h-4 text-[#0b57d0]" />
-                  <span className="text-xs font-semibold text-[#334155]">
-                    Active Mold Tooling ID
-                  </span>
-                </div>
-                <span className="text-xs font-bold text-[#0b57d0]">MLD-SG-204 (4-Cavity)</span>
-              </div>
+              ))}
             </div>
           </div>
 
           {/* PM Cycle Progress Bar */}
           <div className="mt-5 pt-4 border-t border-[#f1f5f9]">
             <div className="flex items-center justify-between text-xs font-bold mb-1.5">
-              <span className="text-[#475569]">PM Stroke Counter Progress</span>
-              <span className="text-[#0b57d0]">{machine.cycleCounter} / 150,000</span>
+              <span className="text-[#475569]">{isInjection ? 'PM Stroke Counter Progress' : 'PM Running Hours Progress'}</span>
+              <span className="text-[#0b57d0]">{isInjection ? `${machine.cycleCounter} / 150,000` : `${machine.runningHours} / 4,000 hrs`}</span>
             </div>
             <div className="w-full h-2 bg-[#e2e8f0] rounded-full overflow-hidden">
-              <div className="h-full bg-[#0b57d0] rounded-full w-[92%]" />
+              <div className="h-full bg-[#0b57d0] rounded-full" style={{ width: `${pmProgress}%` }} />
             </div>
           </div>
         </section>

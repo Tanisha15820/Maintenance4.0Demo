@@ -39,7 +39,6 @@ const PMFailureReview = () => {
       rec.pmId.toLowerCase().includes(q) ||
       rec.machineName.toLowerCase().includes(q) ||
       rec.machineId.toLowerCase().includes(q) ||
-      rec.line.toLowerCase().includes(q) ||
       rec.technicianName.toLowerCase().includes(q) ||
       rec.engineerName.toLowerCase().includes(q);
     const matchesStatus =
@@ -176,7 +175,6 @@ const PMFailureReview = () => {
                 <th className="py-3.5 px-4">PM ID</th>
                 <th className="py-3.5 px-4">Machine Name</th>
                 <th className="py-3.5 px-4">Machine ID</th>
-                <th className="py-3.5 px-4">Production Line</th>
                 <th className="py-3.5 px-4">PM Date</th>
                 <th className="py-3.5 px-4">Technician</th>
                 <th className="py-3.5 px-4">Engineer</th>
@@ -200,9 +198,6 @@ const PMFailureReview = () => {
                   </td>
                   <td className="py-3.5 px-4 font-bold text-[#334155] whitespace-nowrap">
                     {rec.machineId}
-                  </td>
-                  <td className="py-3.5 px-4 text-[#475569] whitespace-nowrap">
-                    {rec.line}
                   </td>
                   <td className="py-3.5 px-4 text-[#475569] whitespace-nowrap">
                     {rec.scheduledDate}
@@ -247,7 +242,7 @@ const PMFailureReview = () => {
               ))}
               {filteredRecords.length === 0 && (
                 <tr>
-                  <td colSpan={11} className="py-10 text-center text-sm text-[#64748b]">
+                  <td colSpan={10} className="py-10 text-center text-sm text-[#64748b]">
                     No failed PM records match your current search or filters.
                   </td>
                 </tr>

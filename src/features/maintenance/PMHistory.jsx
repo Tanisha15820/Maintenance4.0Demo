@@ -2,12 +2,10 @@ import { useState } from 'react';
 import {
   Eye,
   RotateCcw,
-  Camera,
   UserCheck,
   ShieldCheck,
   CheckCircle2,
   XCircle,
-  AlertTriangle,
 } from 'lucide-react';
 import { useMaintenance } from '../../context/MaintenanceContext';
 import { useAuth } from '../../context/AuthContext';
@@ -19,6 +17,16 @@ import { usePagination } from '../../hooks/usePagination';
 import sankoLogo from '../../assets/images/sanko-logo.png';
 
 const HISTORY_ROLES = ['Admin', 'Engineer', 'Technician'];
+
+const CALENDAR_TECH_STORAGE_KEY = 'pm_calendar_test_technician';
+
+const readSessionValue = (key, fallback) => {
+  try {
+    return window.sessionStorage.getItem(key) || fallback;
+  } catch {
+    return fallback;
+  }
+};
 
 const HISTORY_STATUS_OPTIONS = [
   'All Status',
@@ -37,7 +45,7 @@ const PMHistory = () => {
   const { pmHistory: records } = useMaintenance();
   const { activeRole: globalRole, user } = useAuth();
 
-  const activeRole = HISTORY_ROLES.includes(globalRole) ? globalRole : 'Admin';
+  const activeRole = HISTORY_ROLES.includes(globalRole) ? globalRole : '';
 
   // Filters & Search
   const [dateFrom, setDateFrom] = useState('');
@@ -49,9 +57,8 @@ const PMHistory = () => {
   const [statusFilter, setStatusFilter] = useState('All Status');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Details & Image Preview Modal
+  // Details Modal
   const [selectedRecordId, setSelectedRecordId] = useState(null);
-  const [previewImage, setPreviewImage] = useState(null);
 
   const selectedRecord =
     records.find((r) => r.pmId === selectedRecordId) || null;
@@ -71,15 +78,35 @@ const PMHistory = () => {
   ];
 
   // Role-based access scoping
+  const activeTechScope =
+    user?.name &&
+      records.some(
+        (rec) =>
+          rec.assignedTechnician === user.name || rec.submittedBy === user.name
+      )
+      ? user.name
+      : readSessionValue(CALENDAR_TECH_STORAGE_KEY, 'Suresh Nair');
+
+  const hasExactEngineerRecords =
+    Boolean(user?.name) &&
+    records.some((rec) => rec.assignedEngineer === user.name);
+
   const roleScopedRecords = records.filter((rec) => {
     if (activeRole === 'Technician') {
-      return rec.assignedTechnician === (user?.name || 'Suresh Nair');
+      return (
+        rec.assignedTechnician === activeTechScope ||
+        rec.submittedBy === user?.name
+      );
     }
     if (activeRole === 'Engineer') {
-      return rec.assignedEngineer === (user?.name || 'Karan Mehta');
+      return hasExactEngineerRecords
+        ? rec.assignedEngineer === user.name
+        : true;
     }
-    // Admin views all PM records
-    return true;
+    if (activeRole === 'Admin') {
+      return true;
+    }
+    return false;
   });
 
   // Search & Filter
@@ -155,14 +182,6 @@ const PMHistory = () => {
             <h2 className="text-base sm:text-lg font-extrabold text-[#0f172a]">
               Preventive Maintenance History
             </h2>
-            <p className="text-xs font-medium text-[#64748b] mt-0.5">
-              {activeRole === 'Admin' &&
-                'Admin View: Full access to all Completed, Pending Admin Review, and Closed PM records.'}
-              {activeRole === 'Engineer' &&
-                `Engineer View (${user?.name || 'Karan Mehta'}): PM records assigned to you with checklist results and status.`}
-              {activeRole === 'Technician' &&
-                `Technician View (${user?.name || 'Suresh Nair'}): Your submitted PM records, checklist responses, and final status.`}
-            </p>
           </div>
         </div>
       </section>
@@ -339,7 +358,7 @@ const PMHistory = () => {
                       {rec.machineName}
                     </span>
                     <span className="text-xs font-bold text-[#64748b]">
-                      {rec.machineId} • {rec.line}
+                      {rec.machineId}
                     </span>
                   </td>
                   <td className="py-3.5 px-4 whitespace-nowrap">
@@ -443,25 +462,17 @@ const PMHistory = () => {
       >
         {selectedRecord &&
           (() => {
-            const failedItems = selectedRecord.checklistItems.filter(
-              (item) => item.result === 'Fail'
-            );
             const isFailedRecord = selectedRecord.checklistResult === 'Fail';
+            const hasRemarks = Boolean(selectedRecord.technicianRemarks?.trim());
 
             return (
               <div className="p-6 overflow-y-auto space-y-5 text-xs">
-                {/* Machine & PM Schedule Details */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-                  <div>
-                    <p className="text-[#64748b]">Machine Name &amp; ID</p>
+                {/* PM Record Summary */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
+                  <div className="col-span-2">
+                    <p className="text-[#64748b]">Machine</p>
                     <p className="font-extrabold text-[#0f172a] mt-0.5">
                       {selectedRecord.machineId} — {selectedRecord.machineName}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[#64748b]">Production Line</p>
-                    <p className="font-bold text-[#0f172a] mt-0.5">
-                      {selectedRecord.line}
                     </p>
                   </div>
                   <div>
@@ -471,9 +482,15 @@ const PMHistory = () => {
                     </p>
                   </div>
                   <div>
-                    <p className="text-[#64748b]">Assigned Engineer</p>
+                    <p className="text-[#64748b]">Scheduled Date</p>
                     <p className="font-bold text-[#0f172a] mt-0.5">
-                      {selectedRecord.assignedEngineer}
+                      {selectedRecord.scheduledDate}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[#64748b]">Inspection Date</p>
+                    <p className="font-bold text-[#0f172a] mt-0.5">
+                      {selectedRecord.inspectionDate || selectedRecord.scheduledDate}
                     </p>
                   </div>
                   <div>
@@ -483,70 +500,34 @@ const PMHistory = () => {
                     </p>
                   </div>
                   <div>
-                    <p className="text-[#64748b]">Scheduled Date</p>
+                    <p className="text-[#64748b]">Assigned Engineer</p>
                     <p className="font-bold text-[#0f172a] mt-0.5">
-                      {selectedRecord.scheduledDate}
+                      {selectedRecord.assignedEngineer}
                     </p>
                   </div>
-                </div>
-
-                {/* Submission Details */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-                    <p className="text-[#64748b]">Inspection Date</p>
-                    <p className="font-bold text-[#0f172a] mt-0.5">
-                      {selectedRecord.inspectionDate || selectedRecord.scheduledDate}
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
+                  <div>
                     <p className="text-[#64748b]">Submission Date</p>
                     <p className="font-bold text-[#0b57d0] mt-0.5">
                       {selectedRecord.submissionDate}
                     </p>
                   </div>
-                  <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-                    <p className="text-[#64748b]">Submitted By</p>
-                    <p className="font-bold text-[#0f172a] mt-0.5">
-                      {selectedRecord.assignedTechnician}
-                    </p>
-                  </div>
                 </div>
 
-                {/* Failed Items Highlight (for Failed PM Records) */}
-                {isFailedRecord && failedItems.length > 0 && (
-                  <div className="p-4 rounded-xl bg-[#feeceb] border border-[#fecaca] space-y-2">
-                    <p className="font-extrabold text-[#991b1b] flex items-center gap-1.5">
-                      <AlertTriangle className="w-4 h-4 text-[#dc2626]" />
-                      <span>
-                        Failed Checklist Items ({failedItems.length})
-                      </span>
-                    </p>
-                    <ul className="space-y-1.5 text-[#b91c1c]">
-                      {failedItems.map((fi, idx) => (
-                        <li key={idx} className="font-semibold">
-                          • {fi.task} — <strong>{fi.paramValue}</strong> ({fi.remarks})
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* Complete Checklist */}
+                {/* Submitted Checklist Items */}
                 <div className="space-y-2">
                   <p className="font-extrabold text-[#0f172a]">
-                    Complete Inspection Checklist
+                    Submitted Checklist Items ({selectedRecord.checklistItems.length})
                   </p>
                   <div className="space-y-2">
                     {selectedRecord.checklistItems.map((item, idx) => {
                       const isFail = item.result === 'Fail';
                       return (
                         <div
-                          key={idx}
-                          className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                            isFail
-                              ? 'bg-[#feeceb]/50 border-[#fca5a5]'
-                              : 'bg-[#f8fafc] border-[#edf1f7]'
-                          }`}
+                          key={item.id || idx}
+                          className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${isFail
+                            ? 'bg-[#feeceb]/50 border-[#fca5a5]'
+                            : 'bg-[#f8fafc] border-[#edf1f7]'
+                            }`}
                         >
                           <div className="space-y-0.5">
                             <p className="font-bold text-[#0f172a]">
@@ -556,16 +537,15 @@ const PMHistory = () => {
                               {item.paramLabel}:{' '}
                               <strong className="text-[#0f172a]">
                                 {item.paramValue}
-                              </strong>{' '}
-                              • {item.remarks}
+                              </strong>
+                              {item.remarks ? ` • ${item.remarks}` : ''}
                             </p>
                           </div>
                           <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold shrink-0 self-start sm:self-center ${
-                              isFail
-                                ? 'bg-[#dc2626] text-white'
-                                : 'bg-[#e8f8ef] text-[#15803d]'
-                            }`}
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold shrink-0 self-start sm:self-center ${isFail
+                              ? 'bg-[#dc2626] text-white'
+                              : 'bg-[#e8f8ef] text-[#15803d]'
+                              }`}
                           >
                             {isFail ? (
                               <XCircle className="w-3 h-3" />
@@ -580,90 +560,60 @@ const PMHistory = () => {
                   </div>
                 </div>
 
-                {/* Technician Remarks */}
-                <div>
-                  <p className="font-bold text-[#334155] mb-1">Technician Remarks</p>
-                  <p className="p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7] text-[#334155]">
-                    {selectedRecord.technicianRemarks || 'No remarks provided.'}
-                  </p>
-                </div>
-
-                {/* Uploaded Images */}
-                <div className="space-y-2">
-                  <p className="font-bold text-[#334155] flex items-center gap-1.5">
-                    <Camera className="w-4 h-4 text-[#0b57d0]" />
-                    <span>
-                      Uploaded Images ({selectedRecord.uploadedImages?.length || 0})
-                    </span>
-                  </p>
-                  {selectedRecord.uploadedImages &&
-                  selectedRecord.uploadedImages.length > 0 ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {selectedRecord.uploadedImages.map((img, i) => (
-                        <div
-                          key={i}
-                          className="p-2.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7] flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-bold text-[#0f172a] truncate">{img.name}</p>
-                            <p className="text-[10.5px] text-[#64748b]">{img.uploadedAt}</p>
-                          </div>
-                          {img.url && (
-                            <button
-                              type="button"
-                              onClick={() => setPreviewImage(img)}
-                              className="p-1.5 rounded-lg bg-[#eef4ff] text-[#0b57d0] hover:bg-[#0b57d0] hover:text-white cursor-pointer"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-[#64748b] p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-                      No images uploaded for this PM record.
+                {/* Failure / Technician Remarks (shown only when present) */}
+                {hasRemarks && (
+                  <div>
+                    <p className="font-bold text-[#334155] mb-1">
+                      {isFailedRecord ? 'Failure Remarks' : 'Remarks'}
                     </p>
-                  )}
-                </div>
+                    <p
+                      className={`p-3 rounded-xl border ${isFailedRecord
+                        ? 'bg-[#feeceb]/40 border-[#fecaca] text-[#991b1b]'
+                        : 'bg-[#f8fafc] border-[#edf1f7] text-[#334155]'
+                        }`}
+                    >
+                      {selectedRecord.technicianRemarks}
+                    </p>
+                  </div>
+                )}
 
-                {/* Admin Review & Closure Details (for Failed PM records) */}
+                {/* Admin Failure Review & Closure (only for Failed PM records) */}
                 {isFailedRecord && (
                   <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#cbd5e1] space-y-2.5">
                     <p className="font-extrabold text-[#0f172a] flex items-center gap-1.5">
                       <ShieldCheck className="w-4 h-4 text-[#0b57d0]" />
-                      <span>Admin Failure Review &amp; Closure Details</span>
+                      <span>Admin Failure Review</span>
                     </p>
                     {selectedRecord.pmStatus === 'Closed' ? (
                       <div className="space-y-2">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-lg bg-[#e8f8ef] border border-[#bbf7d0]">
                           <div>
-                            <p className="text-[#15803d]">Closed By (Admin)</p>
+                            <p className="text-[#15803d]">Closed By</p>
                             <p className="font-extrabold text-[#0f172a] mt-0.5">
-                              {selectedRecord.closedBy || 'Rajesh Kumar (Admin)'}
+                              {selectedRecord.closedBy}
                             </p>
                           </div>
                           <div>
                             <p className="text-[#15803d]">Closure Date</p>
                             <p className="font-extrabold text-[#0f172a] mt-0.5">
-                              {selectedRecord.closedAt || '—'}
+                              {selectedRecord.closedAt}
                             </p>
                           </div>
                         </div>
-                        <div>
-                          <p className="text-[#64748b] font-semibold mb-1">
-                            Admin Review Remarks
-                          </p>
-                          <p className="p-3 rounded-lg bg-white border border-[#edf1f7] text-[#334155]">
-                            {selectedRecord.adminRemarks || '—'}
-                          </p>
-                        </div>
+                        {selectedRecord.adminRemarks && (
+                          <div>
+                            <p className="text-[#64748b] font-semibold mb-1">
+                              Admin Review Remarks
+                            </p>
+                            <p className="p-3 rounded-lg bg-white border border-[#edf1f7] text-[#334155]">
+                              {selectedRecord.adminRemarks}
+                            </p>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <p className="text-[#b91c1c] font-semibold">
-                        Status is currently <strong>Failed / Pending Admin Review</strong>.
-                        Closure details will appear once Admin reviews and closes this
-                        record in PM Failure Review.
+                        Pending Admin Review &amp; Closure.
                       </p>
                     )}
                   </div>
@@ -675,29 +625,12 @@ const PMHistory = () => {
                     onClick={() => setSelectedRecordId(null)}
                     className="px-5 py-2 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white font-bold cursor-pointer"
                   >
-                    Close Report
+                    Close
                   </button>
                 </div>
               </div>
             );
           })()}
-      </Modal>
-
-      {/* Image Preview Modal */}
-      <Modal
-        isOpen={Boolean(previewImage)}
-        onClose={() => setPreviewImage(null)}
-        title={previewImage?.name || 'Inspection Image'}
-      >
-        {previewImage && (
-          <div className="p-6 text-center">
-            <img
-              src={previewImage.url}
-              alt={previewImage.name}
-              className="max-h-[60vh] mx-auto rounded-xl border border-[#edf1f7]"
-            />
-          </div>
-        )}
       </Modal>
     </div>
   );

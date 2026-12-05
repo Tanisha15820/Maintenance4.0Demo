@@ -6,7 +6,9 @@ import { useAuth } from '../../context/AuthContext';
 const pageTitles = {
   '/dashboard': 'Dashboard',
   '/machines': 'Machine Status',
-  '/machines/checksheet': 'Daily Checksheet',
+  '/machines/inspection-schedule': 'Machine Inspection',
+  '/machines/checksheet': 'Machine Checksheet',
+  '/machines/inspection-history': 'Machine Inspection History',
   '/machines/pm-checksheet': 'PM Checksheet',
   '/breakdowns': 'Breakdown Management',
   '/breakdowns/rca': 'RCA Management',

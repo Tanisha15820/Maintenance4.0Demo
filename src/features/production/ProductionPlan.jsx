@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Plus,
   Calendar,
@@ -13,27 +13,57 @@ import StatusBadge from '../../components/common/StatusBadge';
 import SearchInput from '../../components/common/SearchInput';
 import TablePagination from '../../components/common/TablePagination';
 import { usePagination } from '../../hooks/usePagination';
+import { loadFromStorage, saveToStorage } from '../../utils/storage';
 import {
   PLAN_STATUSES,
   PLAN_STATUS_VARIANTS,
-  SHIFT_OPTIONS,
-  PLANT_OPTIONS,
   DEPARTMENT_OPTIONS,
-  PRODUCTION_LINE_OPTIONS,
   PRODUCTION_ENGINEERS,
   MACHINE_CATALOG,
   initialProductionPlans,
 } from './productionData';
 
+const PRODUCTION_PLANS_STORAGE_KEY = 'sanko_gosei_production_plans_v1';
+
+const isValidPlanRecord = (item) =>
+  Boolean(
+    item &&
+      typeof item === 'object' &&
+      typeof item.planId === 'string' &&
+      item.planId.trim() &&
+      typeof item.machineId === 'string' &&
+      item.machineId.trim()
+  );
+
+const loadInitialProductionPlans = () => {
+  const stored = loadFromStorage(PRODUCTION_PLANS_STORAGE_KEY, null);
+  if (!Array.isArray(stored) || stored.length === 0) {
+    return initialProductionPlans;
+  }
+
+  const seen = new Set();
+  const valid = stored.filter((item) => {
+    if (!isValidPlanRecord(item)) return false;
+    const key = item.planId.trim().toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  return valid.length > 0 ? valid : initialProductionPlans;
+};
+
 const ProductionPlan = () => {
   const { activeRole } = useAuth();
-  const [plans, setPlans] = useState(initialProductionPlans);
+  const [plans, setPlans] = useState(loadInitialProductionPlans);
+
+  useEffect(() => {
+    saveToStorage(PRODUCTION_PLANS_STORAGE_KEY, plans);
+  }, [plans]);
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDate, setSelectedDate] = useState('');
-  const [shiftFilter, setShiftFilter] = useState('All Shifts');
-  const [lineFilter, setLineFilter] = useState('All Lines');
   const [statusFilter, setStatusFilter] = useState('All Status');
 
   // Modals State
@@ -43,14 +73,11 @@ const ProductionPlan = () => {
 
   const [formData, setFormData] = useState({
     planId: '',
-    plant: PLANT_OPTIONS[0],
     department: DEPARTMENT_OPTIONS[0],
-    productionLine: PRODUCTION_LINE_OPTIONS[0],
     machineId: MACHINE_CATALOG[0].id,
     productName: '',
     plannedQuantity: '',
     targetDate: '2026-11-21',
-    shift: 'Shift A',
     assignedProductionEngineer: PRODUCTION_ENGINEERS[0],
     planStatus: 'Scheduled',
   });
@@ -60,18 +87,7 @@ const ProductionPlan = () => {
 
   const selectedPlan = plans.find((p) => p.planId === selectedPlanId) || null;
 
-  // Role-scoped plans (Technician sees relevant Line A & Line B machines)
-  const roleScopedPlans = plans.filter((plan) => {
-    if (activeRole === 'Technician') {
-      return (
-        plan.productionLine === 'Line A - Automotive' ||
-        plan.productionLine === 'Line B - Interior Trim'
-      );
-    }
-    return true;
-  });
-
-  const filteredPlans = roleScopedPlans.filter((plan) => {
+  const filteredPlans = plans.filter((plan) => {
     const q = searchQuery.trim().toLowerCase();
     const matchesSearch =
       !q ||
@@ -81,19 +97,9 @@ const ProductionPlan = () => {
       plan.productName.toLowerCase().includes(q) ||
       plan.assignedProductionEngineer.toLowerCase().includes(q);
     const matchesDate = !selectedDate || plan.targetDate === selectedDate;
-    const matchesShift =
-      shiftFilter === 'All Shifts' || plan.shift === shiftFilter;
-    const matchesLine =
-      lineFilter === 'All Lines' || plan.productionLine === lineFilter;
     const matchesStatus =
       statusFilter === 'All Status' || plan.planStatus === statusFilter;
-    return (
-      matchesSearch &&
-      matchesDate &&
-      matchesShift &&
-      matchesLine &&
-      matchesStatus
-    );
+    return matchesSearch && matchesDate && matchesStatus;
   });
 
   const {
@@ -107,31 +113,30 @@ const ProductionPlan = () => {
   } = usePagination(
     filteredPlans,
     10,
-    `${activeRole}|${searchQuery}|${selectedDate}|${shiftFilter}|${lineFilter}|${statusFilter}`
+    `${activeRole}|${searchQuery}|${selectedDate}|${statusFilter}`
   );
 
   const handleResetFilters = () => {
     setSearchQuery('');
     setSelectedDate('');
-    setShiftFilter('All Shifts');
-    setLineFilter('All Lines');
     setStatusFilter('All Status');
   };
 
   const handleOpenAddModal = () => {
-    const nextNum = String(plans.length + 1).padStart(3, '0');
+    const maxNum = plans.reduce((max, p) => {
+      const n = Number(String(p.planId).split('-').pop());
+      return Number.isNaN(n) ? max : Math.max(max, n);
+    }, 0);
+    const nextNum = String(maxNum + 1).padStart(3, '0');
     const firstMachine = MACHINE_CATALOG[0];
     setIsEditMode(false);
     setFormData({
       planId: `PLN-2026-${nextNum}`,
-      plant: firstMachine.plant,
       department: firstMachine.department,
-      productionLine: firstMachine.line,
       machineId: firstMachine.id,
       productName: '',
       plannedQuantity: '',
       targetDate: '2026-11-21',
-      shift: 'Shift A',
       assignedProductionEngineer: PRODUCTION_ENGINEERS[0],
       planStatus: 'Scheduled',
     });
@@ -142,14 +147,11 @@ const ProductionPlan = () => {
     setIsEditMode(true);
     setFormData({
       planId: plan.planId,
-      plant: plan.plant,
       department: plan.department,
-      productionLine: plan.productionLine,
       machineId: plan.machineId,
       productName: plan.productName,
       plannedQuantity: String(plan.plannedQuantity),
       targetDate: plan.targetDate,
-      shift: plan.shift,
       assignedProductionEngineer: plan.assignedProductionEngineer,
       planStatus: plan.planStatus,
     });
@@ -161,9 +163,7 @@ const ProductionPlan = () => {
     setFormData((prev) => ({
       ...prev,
       machineId,
-      plant: found ? found.plant : prev.plant,
       department: found ? found.department : prev.department,
-      productionLine: found ? found.line : prev.productionLine,
     }));
   };
 
@@ -175,15 +175,12 @@ const ProductionPlan = () => {
 
     const record = {
       planId: formData.planId.trim(),
-      plant: formData.plant,
       department: formData.department,
-      productionLine: formData.productionLine,
       machineId: machineObj.id,
       machineName: machineObj.name,
       productName: formData.productName.trim(),
       plannedQuantity: Math.max(1, Number(formData.plannedQuantity) || 0),
       targetDate: formData.targetDate,
-      shift: formData.shift,
       assignedProductionEngineer: formData.assignedProductionEngineer,
       planStatus: formData.planStatus,
     };
@@ -213,16 +210,8 @@ const ProductionPlan = () => {
       <section className="bg-white rounded-2xl border border-[#edf1f7] p-4 sm:p-5 shadow-[0_2px_12px_rgba(15,23,42,0.03)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h2 className="text-base sm:text-lg font-extrabold text-[#0f172a]">
-            Production Planning &amp; Shift Scheduling
+            Production Planning
           </h2>
-          <p className="text-xs font-medium text-[#64748b] mt-0.5">
-            {activeRole === 'Production Engineer' &&
-              'Production Engineer View: Create, edit, and manage shift production plans.'}
-            {activeRole === 'Admin' &&
-              'Admin View: Full access to view and manage all plant production plans.'}
-            {activeRole === 'Technician' &&
-              'Technician View: Relevant machine and production plan schedule for assigned lines.'}
-          </p>
         </div>
       </section>
 
@@ -237,7 +226,7 @@ const ProductionPlan = () => {
               <div>
                 <h3 className="text-lg font-extrabold text-[#0f172a]">Production Plan</h3>
                 <p className="text-xs font-medium text-[#64748b] mt-0.5">
-                  Manage plant, line, machine targets, product schedules, and plan execution status
+                  Manage machine targets, product schedules, and plan execution status
                 </p>
               </div>
             </div>
@@ -264,18 +253,6 @@ const ProductionPlan = () => {
               />
 
               <select
-                value={lineFilter}
-                onChange={(e) => setLineFilter(e.target.value)}
-                className="h-9 px-3 bg-[#f3f6fb] border border-[#d6deeb] rounded-xl text-xs font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0] cursor-pointer"
-              >
-                {['All Lines', ...PRODUCTION_LINE_OPTIONS].map((line) => (
-                  <option key={line} value={line}>
-                    {line}
-                  </option>
-                ))}
-              </select>
-
-              <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="h-9 px-3 bg-[#f3f6fb] border border-[#d6deeb] rounded-xl text-xs font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0] cursor-pointer"
@@ -300,8 +277,6 @@ const ProductionPlan = () => {
 
               {(selectedDate ||
                 searchQuery ||
-                shiftFilter !== 'All Shifts' ||
-                lineFilter !== 'All Lines' ||
                 statusFilter !== 'All Status') && (
                 <button
                   type="button"
@@ -313,24 +288,6 @@ const ProductionPlan = () => {
                 </button>
               )}
             </div>
-
-            {/* Shift Filter Pills */}
-            <div className="inline-flex items-center bg-[#f3f6fb] p-1 rounded-xl">
-              {['All Shifts', ...SHIFT_OPTIONS].map((sh) => (
-                <button
-                  key={sh}
-                  type="button"
-                  onClick={() => setShiftFilter(sh)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    shiftFilter === sh
-                      ? 'bg-[#0b57d0] text-white shadow-xs'
-                      : 'text-[#475569] hover:text-[#0f172a]'
-                  }`}
-                >
-                  {sh}
-                </button>
-              ))}
-            </div>
           </div>
         </div>
 
@@ -340,12 +297,10 @@ const ProductionPlan = () => {
             <thead>
               <tr className="bg-[#f8fafc] border-b border-[#f1f5f9] text-[11px] font-bold text-[#64748b] uppercase tracking-wider">
                 <th className="py-3.5 px-4">Plan ID</th>
-                <th className="py-3.5 px-4">Plant / Line</th>
                 <th className="py-3.5 px-4">Machine</th>
                 <th className="py-3.5 px-4">Product Name</th>
                 <th className="py-3.5 px-4">Planned Qty</th>
                 <th className="py-3.5 px-4">Target Date</th>
-                <th className="py-3.5 px-4">Shift</th>
                 <th className="py-3.5 px-4">Assigned Engineer</th>
                 <th className="py-3.5 px-4">Plan Status</th>
                 <th className="py-3.5 px-4 text-right">Actions</th>
@@ -356,14 +311,6 @@ const ProductionPlan = () => {
                 <tr key={plan.planId} className="hover:bg-[#f8fafc]/80 transition-colors">
                   <td className="py-3.5 px-4 font-bold text-[#0b57d0] whitespace-nowrap">
                     {plan.planId}
-                  </td>
-                  <td className="py-3.5 px-4 whitespace-nowrap">
-                    <span className="font-semibold text-[#0f172a] block">
-                      {plan.productionLine}
-                    </span>
-                    <span className="text-[11px] text-[#64748b]">
-                      {plan.plant} • {plan.department}
-                    </span>
                   </td>
                   <td className="py-3.5 px-4 whitespace-nowrap">
                     <span className="font-bold text-[#0b57d0] block">{plan.machineId}</span>
@@ -379,11 +326,6 @@ const ProductionPlan = () => {
                   </td>
                   <td className="py-3.5 px-4 font-semibold text-[#334155] whitespace-nowrap">
                     {plan.targetDate}
-                  </td>
-                  <td className="py-3.5 px-4 whitespace-nowrap">
-                    <span className="px-2.5 py-1 rounded-lg bg-[#f3f6fb] text-[#334155] text-xs font-bold">
-                      {plan.shift}
-                    </span>
                   </td>
                   <td className="py-3.5 px-4 font-medium text-[#334155] whitespace-nowrap">
                     {plan.assignedProductionEngineer}
@@ -420,7 +362,7 @@ const ProductionPlan = () => {
               ))}
               {filteredPlans.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="py-10 text-center text-sm text-[#64748b]">
+                  <td colSpan={8} className="py-10 text-center text-sm text-[#64748b]">
                     No production plan records match your current filter.
                   </td>
                 </tr>
@@ -446,8 +388,8 @@ const ProductionPlan = () => {
         title={isEditMode ? `Edit Production Plan (${formData.planId})` : 'Add Production Plan'}
         subtitle={
           isEditMode
-            ? 'Update shift schedule, target quantity, or plan status'
-            : 'Create a shift-wise machine production plan'
+            ? 'Update schedule, target quantity, or plan status'
+            : 'Create a machine production plan'
         }
         maxWidth="max-w-xl"
         scrollable
@@ -480,53 +422,19 @@ const ProductionPlan = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block font-bold text-[#334155] mb-1.5">Plant</label>
-              <select
-                value={formData.plant}
-                onChange={(e) => setFormData({ ...formData, plant: e.target.value })}
-                className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-semibold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
-              >
-                {PLANT_OPTIONS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-bold text-[#334155] mb-1.5">Department</label>
-              <select
-                value={formData.department}
-                onChange={(e) => setFormData({ ...formData, department: e.target.value })}
-                className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-semibold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
-              >
-                {DEPARTMENT_OPTIONS.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-bold text-[#334155] mb-1.5">Production Line</label>
-              <select
-                value={formData.productionLine}
-                onChange={(e) =>
-                  setFormData({ ...formData, productionLine: e.target.value })
-                }
-                className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-semibold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
-              >
-                {PRODUCTION_LINE_OPTIONS.map((l) => (
-                  <option key={l} value={l}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div>
+            <label className="block font-bold text-[#334155] mb-1.5">Department</label>
+            <select
+              value={formData.department}
+              onChange={(e) => setFormData({ ...formData, department: e.target.value })}
+              className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-semibold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
+            >
+              {DEPARTMENT_OPTIONS.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -562,7 +470,7 @@ const ProductionPlan = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block font-bold text-[#334155] mb-1.5">Target Date *</label>
               <input
@@ -572,21 +480,6 @@ const ProductionPlan = () => {
                 onChange={(e) => setFormData({ ...formData, targetDate: e.target.value })}
                 className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
               />
-            </div>
-
-            <div>
-              <label className="block font-bold text-[#334155] mb-1.5">Shift</label>
-              <select
-                value={formData.shift}
-                onChange={(e) => setFormData({ ...formData, shift: e.target.value })}
-                className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
-              >
-                {SHIFT_OPTIONS.map((sh) => (
-                  <option key={sh} value={sh}>
-                    {sh}
-                  </option>
-                ))}
-              </select>
             </div>
 
             <div>
@@ -676,15 +569,9 @@ const ProductionPlan = () => {
 
             <div className="grid grid-cols-2 gap-3.5 p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
               <div>
-                <p className="text-[#64748b]">Plant &amp; Department</p>
+                <p className="text-[#64748b]">Department</p>
                 <p className="font-bold text-[#0f172a] mt-0.5">
-                  {selectedPlan.plant} • {selectedPlan.department}
-                </p>
-              </div>
-              <div>
-                <p className="text-[#64748b]">Production Line</p>
-                <p className="font-bold text-[#0f172a] mt-0.5">
-                  {selectedPlan.productionLine}
+                  {selectedPlan.department}
                 </p>
               </div>
               <div>
@@ -700,12 +587,12 @@ const ProductionPlan = () => {
                 </p>
               </div>
               <div>
-                <p className="text-[#64748b]">Target Date &amp; Shift</p>
+                <p className="text-[#64748b]">Target Date</p>
                 <p className="font-bold text-[#0f172a] mt-0.5">
-                  {selectedPlan.targetDate} • {selectedPlan.shift}
+                  {selectedPlan.targetDate}
                 </p>
               </div>
-              <div>
+              <div className="col-span-2">
                 <p className="text-[#64748b]">Assigned Production Engineer</p>
                 <p className="font-bold text-[#0f172a] mt-0.5">
                   {selectedPlan.assignedProductionEngineer}

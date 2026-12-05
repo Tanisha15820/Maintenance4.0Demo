@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Eye,
   Edit3,
@@ -13,14 +13,51 @@ import Modal from '../../components/common/Modal';
 import SearchInput from '../../components/common/SearchInput';
 import TablePagination from '../../components/common/TablePagination';
 import { usePagination } from '../../hooks/usePagination';
+import { loadFromStorage, saveToStorage } from '../../utils/storage';
 import {
-  PRODUCTION_LINE_OPTIONS,
-  SHIFT_OPTIONS,
   initialProductionPlans,
   initialMonitoringRecords,
   calculateGoodProduction,
   calculateAchievementPct,
 } from './productionData';
+
+const PRODUCTION_MONITORING_STORAGE_KEY = 'sanko_gosei_production_monitoring_v1';
+const PRODUCTION_PLANS_STORAGE_KEY = 'sanko_gosei_production_plans_v1';
+
+const isValidMonitoringRecord = (item) =>
+  Boolean(
+    item &&
+      typeof item === 'object' &&
+      typeof item.id === 'string' &&
+      item.id.trim() &&
+      typeof item.machineId === 'string' &&
+      item.machineId.trim()
+  );
+
+const loadInitialMonitoringRecords = () => {
+  const stored = loadFromStorage(PRODUCTION_MONITORING_STORAGE_KEY, null);
+  if (!Array.isArray(stored) || stored.length === 0) {
+    return initialMonitoringRecords;
+  }
+
+  const seen = new Set();
+  const valid = stored.filter((item) => {
+    if (!isValidMonitoringRecord(item)) return false;
+    const key = item.id.trim().toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  return valid.length > 0 ? valid : initialMonitoringRecords;
+};
+
+const loadAvailablePlans = () => {
+  const stored = loadFromStorage(PRODUCTION_PLANS_STORAGE_KEY, null);
+  return Array.isArray(stored) && stored.length > 0
+    ? stored
+    : initialProductionPlans;
+};
 
 const achievementBadge = (pct) => {
   if (pct >= 95) return 'bg-[#e8f8ef] text-[#15803d]';
@@ -36,12 +73,17 @@ const achievementBar = (pct) => {
 
 const ProductionMonitoring = () => {
   const { activeRole } = useAuth();
-  const [records, setRecords] = useState(initialMonitoringRecords);
+  const [records, setRecords] = useState(loadInitialMonitoringRecords);
+  const availablePlans = loadAvailablePlans();
+
+  useEffect(() => {
+    saveToStorage(PRODUCTION_MONITORING_STORAGE_KEY, records);
+  }, [records]);
 
   // Filters
-  const [selectedDate, setSelectedDate] = useState('2026-11-20');
-  const [selectedShift, setSelectedShift] = useState('All Shifts');
-  const [selectedLine, setSelectedLine] = useState('All Lines');
+  const [selectedDate, setSelectedDate] = useState(
+    () => records[0]?.date || '2026-11-20'
+  );
   const [selectedMachine, setSelectedMachine] = useState('All Machines');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -51,7 +93,7 @@ const ProductionMonitoring = () => {
   const [editingRecordId, setEditingRecordId] = useState(null);
 
   const [entryForm, setEntryForm] = useState({
-    planId: initialProductionPlans[0].planId,
+    planId: availablePlans[0]?.planId || initialProductionPlans[0].planId,
     actualProduction: '',
     rejectedQuantity: '0',
     remarks: '',
@@ -68,24 +110,9 @@ const ProductionMonitoring = () => {
     ...Array.from(new Set(records.map((r) => r.machineId))).sort(),
   ];
 
-  // Role-scoped records
-  const roleScopedRecords = records.filter((rec) => {
-    if (activeRole === 'Technician') {
-      return (
-        rec.productionLine === 'Line A - Automotive' ||
-        rec.productionLine === 'Line B - Interior Trim'
-      );
-    }
-    return true;
-  });
-
   // Filtered records
-  const filteredRecords = roleScopedRecords.filter((rec) => {
+  const filteredRecords = records.filter((rec) => {
     const matchesDate = !selectedDate || rec.date === selectedDate;
-    const matchesShift =
-      selectedShift === 'All Shifts' || rec.shift === selectedShift;
-    const matchesLine =
-      selectedLine === 'All Lines' || rec.productionLine === selectedLine;
     const matchesMachine =
       selectedMachine === 'All Machines' || rec.machineId === selectedMachine;
     const q = searchQuery.trim().toLowerCase();
@@ -93,15 +120,8 @@ const ProductionMonitoring = () => {
       !q ||
       rec.machineId.toLowerCase().includes(q) ||
       rec.machineName.toLowerCase().includes(q) ||
-      rec.productName.toLowerCase().includes(q) ||
-      rec.productionLine.toLowerCase().includes(q);
-    return (
-      matchesDate &&
-      matchesShift &&
-      matchesLine &&
-      matchesMachine &&
-      matchesSearch
-    );
+      rec.productName.toLowerCase().includes(q);
+    return matchesDate && matchesMachine && matchesSearch;
   });
 
   const {
@@ -115,13 +135,11 @@ const ProductionMonitoring = () => {
   } = usePagination(
     filteredRecords,
     10,
-    `${activeRole}|${selectedDate}|${selectedShift}|${selectedLine}|${selectedMachine}|${searchQuery}`
+    `${activeRole}|${selectedDate}|${selectedMachine}|${searchQuery}`
   );
 
   const handleResetFilters = () => {
     setSelectedDate('2026-11-20');
-    setSelectedShift('All Shifts');
-    setSelectedLine('All Lines');
     setSelectedMachine('All Machines');
     setSearchQuery('');
   };
@@ -130,7 +148,7 @@ const ProductionMonitoring = () => {
   const handleOpenAddEntry = () => {
     setEditingRecordId(null);
     setEntryForm({
-      planId: initialProductionPlans[0].planId,
+      planId: availablePlans[0]?.planId || initialProductionPlans[0].planId,
       actualProduction: '',
       rejectedQuantity: '0',
       remarks: '',
@@ -173,21 +191,24 @@ const ProductionMonitoring = () => {
       );
     } else {
       const plan =
-        initialProductionPlans.find((p) => p.planId === entryForm.planId) ||
+        availablePlans.find((p) => p.planId === entryForm.planId) ||
+        availablePlans[0] ||
         initialProductionPlans[0];
+      const maxNum = records.reduce((max, r) => {
+        const n = Number(String(r.id).split('-').pop());
+        return Number.isNaN(n) ? max : Math.max(max, n);
+      }, 107);
       const newRecord = {
-        id: `PMON-${108 + records.length}`,
+        id: `PMON-${maxNum + 1}`,
         planId: plan.planId,
         date: plan.targetDate,
         machineId: plan.machineId,
         machineName: plan.machineName,
-        productionLine: plan.productionLine,
         productName: plan.productName,
-        shift: plan.shift,
         plannedQuantity: plan.plannedQuantity,
         actualProduction: actual,
         rejectedQuantity: rejected,
-        remarks: entryForm.remarks.trim() || 'Production data logged for shift.',
+        remarks: entryForm.remarks.trim() || 'Production data logged.',
         breakdown: null,
       };
       setRecords((prev) => [newRecord, ...prev]);
@@ -199,7 +220,8 @@ const ProductionMonitoring = () => {
 
   // Live preview inside Data Entry Modal
   const selectedEntryPlan =
-    initialProductionPlans.find((p) => p.planId === entryForm.planId) ||
+    availablePlans.find((p) => p.planId === entryForm.planId) ||
+    availablePlans[0] ||
     initialProductionPlans[0];
   const entryGoodPreview = calculateGoodProduction(
     entryForm.actualProduction,
@@ -218,23 +240,13 @@ const ProductionMonitoring = () => {
           <h2 className="text-base sm:text-lg font-extrabold text-[#0f172a]">
             Production Monitoring &amp; Data Entry
           </h2>
-          <p className="text-xs font-medium text-[#64748b] mt-0.5">
-            {activeRole === 'Production Engineer' &&
-              'Production Engineer View: Enter and edit shift production data, monitor achievement and breakdown impact.'}
-            {activeRole === 'Admin' &&
-              'Admin View: Full access to view and manage all plant production monitoring records.'}
-            {activeRole === 'Engineer' &&
-              'Engineer View: Monitor machine performance, scrap levels, and breakdown-related production loss.'}
-            {activeRole === 'Technician' &&
-              'Technician View: Relevant machine output and breakdown status for assigned lines.'}
-          </p>
         </div>
       </section>
 
       {/* Production Filters Bar */}
       <section className="bg-white rounded-2xl border border-[#edf1f7] p-5 shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 flex-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1 max-w-xl">
             <div>
               <label className="block text-[11px] font-bold text-[#64748b] uppercase tracking-wider mb-1.5">
                 Production Date
@@ -248,40 +260,6 @@ const ProductionMonitoring = () => {
                   className="w-full h-10 pl-9 pr-3 bg-[#f3f6fb] border border-[#d6deeb] rounded-xl text-xs font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0] cursor-pointer"
                 />
               </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-[#64748b] uppercase tracking-wider mb-1.5">
-                Shift
-              </label>
-              <select
-                value={selectedShift}
-                onChange={(e) => setSelectedShift(e.target.value)}
-                className="w-full h-10 px-3 bg-[#f3f6fb] border border-[#d6deeb] rounded-xl text-xs font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0] cursor-pointer"
-              >
-                {['All Shifts', ...SHIFT_OPTIONS].map((sh) => (
-                  <option key={sh} value={sh}>
-                    {sh}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-[#64748b] uppercase tracking-wider mb-1.5">
-                Production Line
-              </label>
-              <select
-                value={selectedLine}
-                onChange={(e) => setSelectedLine(e.target.value)}
-                className="w-full h-10 px-3 bg-[#f3f6fb] border border-[#d6deeb] rounded-xl text-xs font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0] cursor-pointer"
-              >
-                {['All Lines', ...PRODUCTION_LINE_OPTIONS].map((line) => (
-                  <option key={line} value={line}>
-                    {line}
-                  </option>
-                ))}
-              </select>
             </div>
 
             <div>
@@ -341,7 +319,7 @@ const ProductionMonitoring = () => {
           <SearchInput
             value={searchQuery}
             onChange={setSearchQuery}
-            placeholder="Search machine, product, line..."
+            placeholder="Search machine, product..."
             className="w-full sm:w-68"
           />
         </div>
@@ -350,15 +328,14 @@ const ProductionMonitoring = () => {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#f8fafc] border-b border-[#f1f5f9] text-[11px] font-bold text-[#64748b] uppercase tracking-wider">
-                <th className="py-3.5 px-4">Machine Name / ID</th>
-                <th className="py-3.5 px-4">Production Line</th>
+                <th className="py-3.5 px-4">Machine</th>
                 <th className="py-3.5 px-4">Product Name</th>
                 <th className="py-3.5 px-4">Planned Qty</th>
                 <th className="py-3.5 px-4">Actual</th>
                 <th className="py-3.5 px-4">Rejected</th>
                 <th className="py-3.5 px-4">Good Production</th>
                 <th className="py-3.5 px-4">Achievement (%)</th>
-                <th className="py-3.5 px-4">Shift &amp; Date</th>
+                <th className="py-3.5 px-4">Production Date</th>
                 <th className="py-3.5 px-4">Breakdown</th>
                 <th className="py-3.5 px-4 text-right">Actions</th>
               </tr>
@@ -388,9 +365,6 @@ const ProductionMonitoring = () => {
                       <span className="text-xs font-semibold text-[#0f172a]">
                         {row.machineName}
                       </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-[#64748b] whitespace-nowrap">
-                      {row.productionLine}
                     </td>
                     <td className="py-3.5 px-4 font-semibold text-[#0f172a] whitespace-nowrap">
                       {row.productName}
@@ -433,11 +407,8 @@ const ProductionMonitoring = () => {
                         </div>
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <span className="px-2 py-0.5 rounded-lg bg-[#f3f6fb] text-[#334155] text-[11px] font-bold block w-fit">
-                        {row.shift}
-                      </span>
-                      <span className="text-[11px] text-[#64748b]">{row.date}</span>
+                    <td className="py-3.5 px-4 font-semibold text-[#334155] whitespace-nowrap">
+                      {row.date}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       {row.breakdown ? (
@@ -477,7 +448,7 @@ const ProductionMonitoring = () => {
 
               {filteredRecords.length === 0 && (
                 <tr>
-                  <td colSpan={11} className="py-10 text-center text-sm text-[#64748b]">
+                  <td colSpan={10} className="py-10 text-center text-sm text-[#64748b]">
                     No production records found for the selected filters.
                   </td>
                 </tr>
@@ -517,7 +488,7 @@ const ProductionMonitoring = () => {
               }
               className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] disabled:opacity-70 focus:outline-none focus:border-[#0b57d0]"
             >
-              {initialProductionPlans.map((p) => (
+              {availablePlans.map((p) => (
                 <option key={p.planId} value={p.planId}>
                   {p.planId} • {p.machineId} ({p.productName} — Target: {p.plannedQuantity})
                 </option>
@@ -587,7 +558,7 @@ const ProductionMonitoring = () => {
               onChange={(e) =>
                 setEntryForm({ ...entryForm, remarks: e.target.value })
               }
-              placeholder="Enter shift notes, scrap reasons, or stoppage observations..."
+              placeholder="Enter production notes, scrap reasons, or stoppage observations..."
               className="w-full p-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-medium text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
             />
           </div>
@@ -626,7 +597,7 @@ const ProductionMonitoring = () => {
                   {selectedRecord.machineName}
                 </h3>
                 <p className="text-xs text-[#64748b]">
-                  {selectedRecord.productionLine} • {selectedRecord.shift} ({selectedRecord.date})
+                  Production Date: {selectedRecord.date}
                 </p>
               </div>
             </div>

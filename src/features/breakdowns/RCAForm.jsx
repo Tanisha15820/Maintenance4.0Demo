@@ -4,32 +4,41 @@ import {
   ArrowLeft,
   Save,
   Send,
-  Upload,
   CheckCircle2,
   Lock,
-  Image as ImageIcon,
   AlertTriangle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useBreakdowns } from '../../context/BreakdownContext';
 import StatusBadge from '../../components/common/StatusBadge';
 import {
-  CATEGORY_OPTIONS,
-  ENGINEER_OPTIONS,
   calculateDowntimeMinutes,
   formatDowntime,
-  formatDateTimeDisplay,
 } from './breakdownData';
 import { RCA_STATUS_VARIANTS, createEmptyRcaDraft } from './rcaData';
 
-const SectionHeader = ({ code, title }) => (
-  <div className="bg-[#0b57d0]/8 border-y border-[#cbd5e1] px-5 py-2.5 flex items-center gap-2">
-    <span className="px-2 py-0.5 rounded bg-[#0b57d0] text-white text-[10.5px] font-extrabold tracking-wide">
-      {code}
-    </span>
-    <h3 className="text-xs sm:text-sm font-extrabold text-[#1e3a5f] uppercase tracking-wider">
-      {title}
-    </h3>
+const inputClass =
+  'w-full px-3 py-2.5 bg-white border border-[#d6deeb] rounded-xl text-sm text-[#0f172a] placeholder-[#94a3b8] focus:outline-none focus:border-[#0b57d0] disabled:bg-[#f8fafc] disabled:text-[#475569]';
+
+const textareaClass = `${inputClass} resize-y leading-relaxed`;
+
+const SectionHeading = ({ title, description }) => (
+  <div>
+    <h3 className="text-sm font-extrabold text-[#0f172a]">{title}</h3>
+    {description && (
+      <p className="text-xs font-medium text-[#64748b] mt-0.5">{description}</p>
+    )}
+  </div>
+);
+
+const InfoItem = ({ label, value }) => (
+  <div>
+    <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748b]">
+      {label}
+    </p>
+    <p className="text-sm font-bold text-[#0f172a] mt-1 break-words">
+      {value || '—'}
+    </p>
   </div>
 );
 
@@ -60,7 +69,7 @@ const RCAForm = () => {
       return createEmptyRcaDraft(
         breakdown,
         getNextRcaId(),
-        user?.name || ENGINEER_OPTIONS[0]
+        user?.name || ''
       );
     }
     return null;
@@ -91,22 +100,17 @@ const RCAForm = () => {
     breakdown.breakdownStartTime,
     breakdown.actualRepairCompletionTime
   );
-  const currentStatus = existingReport ? existingReport.status : formData.status || 'RCA Required';
+  const currentStatus = existingReport
+    ? existingReport.status
+    : formData.status || 'RCA Required';
   const isSubmittedOrClosed =
     currentStatus === 'Pending Admin Review' || currentStatus === 'Closed';
   const isAssignedToCurrentEngineer =
-    activeRole === 'Engineer' && breakdown.assignedEngineer === user?.name;
+    activeRole === 'Engineer' &&
+    Boolean(user?.name?.trim()) &&
+    (breakdown.assignedEngineer || '').trim().toLowerCase() ===
+      user.name.trim().toLowerCase();
   const isReadOnly = isSubmittedOrClosed || !isAssignedToCurrentEngineer;
-
-  const handleImageUpload = (nameKey, urlKey) => (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setFormData((prev) => ({
-      ...prev,
-      [nameKey]: file.name,
-      [urlKey]: URL.createObjectURL(file),
-    }));
-  };
 
   const handleSaveDraft = () => {
     setErrorMsg('');
@@ -127,7 +131,7 @@ const RCAForm = () => {
       !formData.targetCompletionDate
     ) {
       setErrorMsg(
-        'Please complete Failure Details, Why 1, Final Root Cause, Permanent Countermeasure, and Target Completion Date before submitting.'
+        'Please complete Failure Details, Why It Happened, Root Cause, Corrective Action, and Target Completion Date before submitting.'
       );
       return;
     }
@@ -136,7 +140,7 @@ const RCAForm = () => {
     const submitted = saveRcaReport(formData, 'Submit');
     setFormData(submitted);
     setFeedbackMsg(
-      `RCA Report ${submitted.rcaId} submitted successfully! Status changed to Pending Admin Review and form is now read-only.`
+      `RCA Report ${submitted.rcaId} submitted successfully. Status changed to Pending Admin Review and the form is now read-only.`
     );
   };
 
@@ -191,454 +195,293 @@ const RCAForm = () => {
         </div>
       )}
 
-      {/* Structured Industrial CAPA Inspection Sheet */}
       <form
         onSubmit={handleSubmitRca}
-        className="bg-white rounded-2xl border border-[#cbd5e1] shadow-[0_4px_20px_rgba(15,23,42,0.04)] overflow-hidden text-xs"
+        className="bg-white rounded-2xl border border-[#edf1f7] shadow-[0_2px_12px_rgba(15,23,42,0.03)] overflow-hidden"
       >
-        {/* Document Sheet Header */}
-        <div className="px-6 py-5 bg-[#f8fafc] border-b border-[#cbd5e1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-widest text-[#0b57d0]">
-              Sanko Gosei Maintenance 4.0 — CAPA Inspection Sheet
-            </p>
-            <h2 className="text-lg font-extrabold text-[#0f172a] mt-0.5">
-              Root Cause Analysis (RCA) Report Form
-            </h2>
-          </div>
-          <div className="text-left sm:text-right text-xs text-[#475569]">
-            <p>
-              <strong>RCA ID:</strong> {formData.rcaId}
-            </p>
-            <p>
-              <strong>Ref Breakdown:</strong> {breakdown.breakdownId}
-            </p>
-          </div>
+        {/* Form Header */}
+        <div className="px-5 sm:px-6 py-5 border-b border-[#f1f5f9]">
+          <h2 className="text-lg sm:text-xl font-extrabold text-[#0f172a]">
+            Root Cause Analysis
+          </h2>
+          <p className="text-xs font-medium text-[#64748b] mt-1">
+            Explain the root cause and corrective action for this breakdown.
+          </p>
         </div>
 
-        {/* SECTION A: BREAKDOWN INFORMATION (Read-only structured table) */}
-        <SectionHeader code="SECTION A" title="Breakdown Information" />
-        <div className="p-5">
-          <div className="overflow-x-auto border border-[#cbd5e1] rounded-lg">
-            <table className="w-full text-left border-collapse text-xs">
-              <tbody className="divide-y divide-[#cbd5e1]">
-                <tr>
-                  <th className="w-44 bg-[#f8fafc] px-3.5 py-2.5 font-bold text-[#334155] border-r border-[#cbd5e1]">
-                    RCA ID
-                  </th>
-                  <td className="px-3.5 py-2.5 font-extrabold text-[#0b57d0] border-r border-[#cbd5e1]">
-                    {formData.rcaId}
-                  </td>
-                  <th className="w-44 bg-[#f8fafc] px-3.5 py-2.5 font-bold text-[#334155] border-r border-[#cbd5e1]">
-                    Breakdown ID
-                  </th>
-                  <td className="px-3.5 py-2.5 font-bold text-[#0f172a]">
-                    {breakdown.breakdownId}
-                  </td>
-                </tr>
-                <tr>
-                  <th className="bg-[#f8fafc] px-3.5 py-2.5 font-bold text-[#334155] border-r border-[#cbd5e1]">
-                    Machine Name
-                  </th>
-                  <td className="px-3.5 py-2.5 font-semibold text-[#0f172a] border-r border-[#cbd5e1]">
-                    {breakdown.machineName}
-                  </td>
-                  <th className="bg-[#f8fafc] px-3.5 py-2.5 font-bold text-[#334155] border-r border-[#cbd5e1]">
-                    Machine ID
-                  </th>
-                  <td className="px-3.5 py-2.5 font-bold text-[#0f172a]">
-                    {breakdown.machineId}
-                  </td>
-                </tr>
-                <tr>
-                  <th className="bg-[#f8fafc] px-3.5 py-2.5 font-bold text-[#334155] border-r border-[#cbd5e1]">
-                    Production Line
-                  </th>
-                  <td className="px-3.5 py-2.5 text-[#334155] border-r border-[#cbd5e1]">
-                    {breakdown.plantLine}
-                  </td>
-                  <th className="bg-[#f8fafc] px-3.5 py-2.5 font-bold text-[#334155] border-r border-[#cbd5e1]">
-                    Breakdown Date
-                  </th>
-                  <td className="px-3.5 py-2.5 text-[#334155]">
-                    {breakdown.breakdownDate}
-                  </td>
-                </tr>
-                <tr>
-                  <th className="bg-[#f8fafc] px-3.5 py-2.5 font-bold text-[#334155] border-r border-[#cbd5e1]">
-                    Breakdown Start Time
-                  </th>
-                  <td className="px-3.5 py-2.5 text-[#334155] border-r border-[#cbd5e1]">
-                    {formatDateTimeDisplay(breakdown.breakdownStartTime)}
-                  </td>
-                  <th className="bg-[#f8fafc] px-3.5 py-2.5 font-bold text-[#334155] border-r border-[#cbd5e1]">
-                    Repair Start Time
-                  </th>
-                  <td className="px-3.5 py-2.5 text-[#334155]">
-                    {formatDateTimeDisplay(breakdown.repairStartTime)}
-                  </td>
-                </tr>
-                <tr>
-                  <th className="bg-[#f8fafc] px-3.5 py-2.5 font-bold text-[#334155] border-r border-[#cbd5e1]">
-                    Actual Repair Completion
-                  </th>
-                  <td className="px-3.5 py-2.5 text-[#334155] border-r border-[#cbd5e1]">
-                    {formatDateTimeDisplay(breakdown.actualRepairCompletionTime)}
-                  </td>
-                  <th className="bg-[#f8fafc] px-3.5 py-2.5 font-bold text-[#334155] border-r border-[#cbd5e1]">
-                    Total Downtime
-                  </th>
-                  <td className="px-3.5 py-2.5 font-extrabold text-[#b91c1c]">
-                    {formatDowntime(downtimeMins)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* SECTION B: PROBLEM DETAILS */}
-        <SectionHeader code="SECTION B" title="Problem Details" />
-        <div className="p-5 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="md:col-span-2">
-              <label className="block font-bold text-[#1e3a5f] mb-1.5">
-                Problem Description *
-              </label>
-              <textarea
-                rows={2}
-                disabled={isReadOnly}
-                value={formData.problemDescription}
-                onChange={(e) =>
-                  setFormData({ ...formData, problemDescription: e.target.value })
-                }
-                className="w-full p-3 bg-white border border-[#cbd5e1] rounded-lg text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
-              />
+        {/* Linked Breakdown Information (auto-filled) */}
+        <div className="px-5 sm:px-6 py-5 bg-[#f8fafc] border-b border-[#f1f5f9]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-2">
+              <Lock className="w-3.5 h-3.5 text-[#64748b]" />
+              <h3 className="text-sm font-extrabold text-[#0f172a]">
+                Breakdown Information
+              </h3>
+              <span className="px-2 py-0.5 rounded-md bg-[#e2e8f0] text-[#475569] text-[10px] font-extrabold uppercase tracking-wider">
+                Auto-filled
+              </span>
             </div>
+            <span className="text-[11px] font-semibold text-[#64748b]">
+              Read-only · pulled from the breakdown record
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <InfoItem label="Machine Name" value={breakdown.machineName} />
+            <InfoItem label="Machine ID" value={breakdown.machineId} />
+            <InfoItem label="Breakdown ID" value={breakdown.breakdownId} />
+            <InfoItem label="Breakdown Date" value={breakdown.breakdownDate} />
+            <InfoItem label="Category" value={breakdown.category} />
+            <InfoItem label="Total Downtime" value={formatDowntime(downtimeMins)} />
+          </div>
+
+          {breakdown.problemDescription && (
+            <div className="mt-4 pt-4 border-t border-[#e2e8f0]">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748b]">
+                Problem Description
+              </p>
+              <p className="text-sm font-medium text-[#334155] leading-relaxed mt-1">
+                {breakdown.problemDescription}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Editable RCA Details */}
+        <div className="px-5 sm:px-6 py-3 bg-white border-b border-[#f1f5f9] flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex items-center gap-2">
+            <span className="w-1 h-3.5 rounded-full bg-[#0b57d0]" />
+            <h3 className="text-sm font-extrabold text-[#0f172a]">
+              RCA Details
+            </h3>
+          </div>
+          <span className="text-[11px] font-semibold text-[#64748b]">
+            <span className="text-[#dc2626]">*</span> Required field
+          </span>
+        </div>
+
+        <div className="px-5 sm:px-6 py-5 space-y-6">
+          {/* Failure Details */}
+          <section className="space-y-3">
+            <SectionHeading
+              title="Failure Details"
+              description="Describe what failed and what was observed."
+            />
             <div>
-              <label className="block font-bold text-[#1e3a5f] mb-1.5">
-                Breakdown Category *
-              </label>
-              <select
-                disabled={isReadOnly}
-                value={formData.breakdownCategory}
-                onChange={(e) =>
-                  setFormData({ ...formData, breakdownCategory: e.target.value })
-                }
-                className="w-full h-10 px-3 bg-white border border-[#cbd5e1] rounded-lg font-semibold text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
+              <label
+                htmlFor="failureDetails"
+                className="block text-xs font-bold text-[#334155] mb-1.5"
               >
-                {CATEGORY_OPTIONS.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-            <div className="md:col-span-2">
-              <label className="block font-bold text-[#1e3a5f] mb-1.5">
-                Failure / Defect Details *
+                Failure / Defect Details <span className="text-[#dc2626]">*</span>
               </label>
               <textarea
+                id="failureDetails"
                 rows={3}
                 disabled={isReadOnly}
                 value={formData.failureDetails}
                 onChange={(e) =>
                   setFormData({ ...formData, failureDetails: e.target.value })
                 }
-                placeholder="Describe failure symptoms, affected component, measurements, and operational impact..."
-                className="w-full p-3 bg-white border border-[#cbd5e1] rounded-lg text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
+                placeholder="Describe the failure symptoms, affected component, and operational impact..."
+                className={textareaClass}
               />
             </div>
+          </section>
 
-            <div>
-              <label className="block font-bold text-[#1e3a5f] mb-1.5">
-                Defect Image Upload
-              </label>
-              <div className="border border-dashed border-[#94a3b8] rounded-lg p-3 bg-[#f8fafc] text-center space-y-2">
-                {formData.defectImageUrl ? (
-                  <img
-                    src={formData.defectImageUrl}
-                    alt="Defect"
-                    className="w-full h-24 object-cover rounded border border-[#e2e8f0]"
-                  />
-                ) : (
-                  <div className="h-16 flex flex-col items-center justify-center text-[#64748b]">
-                    <ImageIcon className="w-5 h-5 mb-1 text-[#94a3b8]" />
-                    <span className="text-[11px] font-medium truncate max-w-full px-1">
-                      {formData.defectImageName || 'No image uploaded'}
-                    </span>
-                  </div>
-                )}
-                {!isReadOnly && (
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#eef4ff] hover:bg-[#0b57d0] text-[#0b57d0] hover:text-white font-bold cursor-pointer transition-colors">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Upload Image</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleImageUpload('defectImageName', 'defectImageUrl')}
-                      className="hidden"
-                    />
-                  </label>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
+          <div className="border-t border-[#f1f5f9]" />
 
-        {/* SECTION C: ROOT CAUSE */}
-        <SectionHeader code="SECTION C" title="ROOT CAUSE" />
-        <div className="p-5 space-y-3.5">
-          {[
-            { key: 'why1', label: 'Why 1 *', placeholder: 'Why did the failure occur?' },
-            { key: 'why2', label: 'Why 2', placeholder: 'Why did the condition in Why 1 happen?' },
-            { key: 'why3', label: 'Why 3', placeholder: 'Why did the condition in Why 2 happen?' },
-            { key: 'why4', label: 'Why 4', placeholder: 'Why did the systemic cause occur?' },
-          ].map((item) => (
-            <div key={item.key} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-start">
-              <label className="md:col-span-2 pt-2 font-bold text-[#1e3a5f]">
-                {item.label}
-              </label>
-              <textarea
-                rows={2}
-                disabled={isReadOnly}
-                value={formData[item.key]}
-                onChange={(e) =>
-                  setFormData({ ...formData, [item.key]: e.target.value })
-                }
-                placeholder={item.placeholder}
-                className="md:col-span-10 w-full p-2.5 bg-white border border-[#cbd5e1] rounded-lg text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
-              />
-            </div>
-          ))}
-
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-start pt-2 border-t border-[#e2e8f0]">
-            <label className="md:col-span-2 pt-2 font-extrabold text-[#b91c1c]">
-              Final Root Cause *
-            </label>
-            <textarea
-              rows={3}
-              disabled={isReadOnly}
-              value={formData.finalRootCause}
-              onChange={(e) =>
-                setFormData({ ...formData, finalRootCause: e.target.value })
-              }
-              placeholder="Summarize the verified fundamental root cause..."
-              className="md:col-span-10 w-full p-2.5 bg-[#fffafa] border border-[#fca5a5] rounded-lg font-medium text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
+          {/* Root Cause */}
+          <section className="space-y-4">
+            <SectionHeading
+              title="Root Cause"
+              description="Identify why the breakdown happened."
             />
-          </div>
-        </div>
-
-        {/* SECTION D: CORRECTIVE ACTIONS */}
-        <SectionHeader code="SECTION D" title="Corrective Actions" />
-        <div className="p-5 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block font-bold text-[#1e3a5f] mb-1.5">
-                Temporary Countermeasure
+              <label
+                htmlFor="why1"
+                className="block text-xs font-bold text-[#334155] mb-1.5"
+              >
+                Why Did It Happen? <span className="text-[#dc2626]">*</span>
               </label>
               <textarea
+                id="why1"
                 rows={3}
                 disabled={isReadOnly}
-                value={formData.temporaryCountermeasure}
+                value={formData.why1}
                 onChange={(e) =>
-                  setFormData({ ...formData, temporaryCountermeasure: e.target.value })
+                  setFormData({ ...formData, why1: e.target.value })
                 }
-                placeholder="Immediate containment action taken to resume production..."
-                className="w-full p-3 bg-white border border-[#cbd5e1] rounded-lg text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
+                placeholder="Explain the direct reason for the failure..."
+                className={textareaClass}
               />
             </div>
             <div>
-              <label className="block font-bold text-[#1e3a5f] mb-1.5">
-                Radical / Permanent Countermeasure *
+              <label
+                htmlFor="finalRootCause"
+                className="block text-xs font-bold text-[#334155] mb-1.5"
+              >
+                Root Cause <span className="text-[#dc2626]">*</span>
               </label>
               <textarea
+                id="finalRootCause"
+                rows={3}
+                disabled={isReadOnly}
+                value={formData.finalRootCause}
+                onChange={(e) =>
+                  setFormData({ ...formData, finalRootCause: e.target.value })
+                }
+                placeholder="Summarize the verified fundamental root cause..."
+                className={textareaClass}
+              />
+            </div>
+          </section>
+
+          <div className="border-t border-[#f1f5f9]" />
+
+          {/* Corrective Action */}
+          <section className="space-y-4">
+            <SectionHeading
+              title="Corrective Action"
+              description="What was done to fix the issue and prevent recurrence?"
+            />
+            <div>
+              <label
+                htmlFor="permanentCountermeasure"
+                className="block text-xs font-bold text-[#334155] mb-1.5"
+              >
+                Corrective Action <span className="text-[#dc2626]">*</span>
+              </label>
+              <textarea
+                id="permanentCountermeasure"
                 rows={3}
                 disabled={isReadOnly}
                 value={formData.permanentCountermeasure}
                 onChange={(e) =>
-                  setFormData({ ...formData, permanentCountermeasure: e.target.value })
+                  setFormData({
+                    ...formData,
+                    permanentCountermeasure: e.target.value,
+                  })
                 }
-                placeholder="Permanent engineering fix to eliminate recurrence..."
-                className="w-full p-3 bg-white border border-[#cbd5e1] rounded-lg text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-bold text-[#1e3a5f] mb-1.5">
-                Responsible Person *
-              </label>
-              <input
-                type="text"
-                disabled={isReadOnly}
-                value={formData.responsiblePerson}
-                onChange={(e) =>
-                  setFormData({ ...formData, responsiblePerson: e.target.value })
-                }
-                className="w-full h-10 px-3 bg-white border border-[#cbd5e1] rounded-lg font-semibold text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
+                placeholder="Describe the permanent fix applied to eliminate recurrence..."
+                className={textareaClass}
               />
             </div>
             <div>
-              <label className="block font-bold text-[#1e3a5f] mb-1.5">
-                Target Completion Date *
+              <label
+                htmlFor="temporaryCountermeasure"
+                className="block text-xs font-bold text-[#334155] mb-1.5"
+              >
+                Temporary Countermeasure{' '}
+                <span className="font-medium text-[#64748b]">(Optional)</span>
               </label>
-              <input
-                type="date"
+              <textarea
+                id="temporaryCountermeasure"
+                rows={2}
                 disabled={isReadOnly}
-                value={formData.targetCompletionDate}
+                value={formData.temporaryCountermeasure}
                 onChange={(e) =>
-                  setFormData({ ...formData, targetCompletionDate: e.target.value })
+                  setFormData({
+                    ...formData,
+                    temporaryCountermeasure: e.target.value,
+                  })
                 }
-                className="w-full h-10 px-3 bg-white border border-[#cbd5e1] rounded-lg font-semibold text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
+                placeholder="Immediate containment action taken to resume production..."
+                className={textareaClass}
               />
             </div>
-          </div>
-        </div>
-
-        {/* SECTION E: PREVENTIVE ACTIONS */}
-        <SectionHeader code="SECTION E" title="Preventive Actions" />
-        <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
-            <label className="block font-bold text-[#1e3a5f] mb-1.5">
-              Inspection Control Plan
-            </label>
-            <textarea
-              rows={3}
-              disabled={isReadOnly}
-              value={formData.inspectionControlPlan}
-              onChange={(e) =>
-                setFormData({ ...formData, inspectionControlPlan: e.target.value })
-              }
-              placeholder="PM checklist additions or periodic inspection criteria..."
-              className="w-full p-3 bg-white border border-[#cbd5e1] rounded-lg text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
-            />
-          </div>
-          <div>
-            <label className="block font-bold text-[#1e3a5f] mb-1.5">
-              Process Control Plan
-            </label>
-            <textarea
-              rows={3}
-              disabled={isReadOnly}
-              value={formData.processControlPlan}
-              onChange={(e) =>
-                setFormData({ ...formData, processControlPlan: e.target.value })
-              }
-              placeholder="PLC limits, alarms, or process parameter controls..."
-              className="w-full p-3 bg-white border border-[#cbd5e1] rounded-lg text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
-            />
-          </div>
-          <div>
-            <label className="block font-bold text-[#1e3a5f] mb-1.5">
-              Prevention Plan
-            </label>
-            <textarea
-              rows={3}
-              disabled={isReadOnly}
-              value={formData.preventionPlan}
-              onChange={(e) =>
-                setFormData({ ...formData, preventionPlan: e.target.value })
-              }
-              placeholder="Horizontal deployment across similar machines & training..."
-              className="w-full p-3 bg-white border border-[#cbd5e1] rounded-lg text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
-            />
-          </div>
-        </div>
-
-        {/* SECTION F: IMPROVEMENT EVIDENCE (3 Horizontal Image Upload Boxes) */}
-        <SectionHeader code="SECTION F" title="Improvement Evidence" />
-        <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
-          {[
-            {
-              title: 'Before Improvement',
-              nameKey: 'beforeImageName',
-              urlKey: 'beforeImageUrl',
-            },
-            {
-              title: 'After Improvement',
-              nameKey: 'afterImageName',
-              urlKey: 'afterImageUrl',
-            },
-            {
-              title: 'Prevention Evidence',
-              nameKey: 'preventionImageName',
-              urlKey: 'preventionImageUrl',
-            },
-          ].map((box) => (
-            <div
-              key={box.title}
-              className="border border-[#cbd5e1] rounded-xl p-4 bg-[#f8fafc] flex flex-col justify-between gap-3"
-            >
-              <p className="font-extrabold text-[#1e3a5f] text-center">{box.title}</p>
-              {formData[box.urlKey] ? (
-                <img
-                  src={formData[box.urlKey]}
-                  alt={box.title}
-                  className="w-full h-36 object-cover rounded-lg border border-[#cbd5e1]"
-                />
-              ) : (
-                <div className="h-36 rounded-lg border border-dashed border-[#94a3b8] bg-white flex flex-col items-center justify-center p-2 text-center text-[#64748b]">
-                  <ImageIcon className="w-6 h-6 text-[#94a3b8] mb-1.5" />
-                  <span className="text-[11px] font-semibold break-all">
-                    {formData[box.nameKey] || 'No image selected'}
-                  </span>
-                </div>
-              )}
-
-              {!isReadOnly && (
-                <label className="w-full py-2 rounded-lg bg-[#eef4ff] hover:bg-[#0b57d0] text-[#0b57d0] hover:text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Upload Photo</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleImageUpload(box.nameKey, box.urlKey)}
-                    className="hidden"
-                  />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="responsiblePerson"
+                  className="block text-xs font-bold text-[#334155] mb-1.5"
+                >
+                  Responsible Person <span className="text-[#dc2626]">*</span>
                 </label>
-              )}
+                <input
+                  id="responsiblePerson"
+                  type="text"
+                  disabled={isReadOnly}
+                  value={formData.responsiblePerson}
+                  onChange={(e) =>
+                    setFormData({ ...formData, responsiblePerson: e.target.value })
+                  }
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="targetCompletionDate"
+                  className="block text-xs font-bold text-[#334155] mb-1.5"
+                >
+                  Target Completion Date{' '}
+                  <span className="text-[#dc2626]">*</span>
+                </label>
+                <input
+                  id="targetCompletionDate"
+                  type="date"
+                  disabled={isReadOnly}
+                  value={formData.targetCompletionDate}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      targetCompletionDate: e.target.value,
+                    })
+                  }
+                  className={inputClass}
+                />
+              </div>
             </div>
-          ))}
-        </div>
+          </section>
 
-        {/* SECTION G: ENGINEER REMARKS */}
-        <SectionHeader code="SECTION G" title="Engineer Remarks" />
-        <div className="p-5">
-          <textarea
-            rows={4}
-            disabled={isReadOnly}
-            value={formData.engineerRemarks}
-            onChange={(e) =>
-              setFormData({ ...formData, engineerRemarks: e.target.value })
-            }
-            placeholder="Enter additional technical observations, trial run verification notes, or follow-up recommendations..."
-            className="w-full p-3 bg-white border border-[#cbd5e1] rounded-lg text-[#0f172a] disabled:bg-[#f8fafc] focus:outline-none focus:border-[#0b57d0]"
-          />
+          <div className="border-t border-[#f1f5f9]" />
+
+          {/* Optional Remarks */}
+          <section>
+            <label
+              htmlFor="engineerRemarks"
+              className="block text-xs font-bold text-[#334155] mb-1.5"
+            >
+              Additional Remarks{' '}
+              <span className="font-medium text-[#64748b]">(Optional)</span>
+            </label>
+            <textarea
+              id="engineerRemarks"
+              rows={2}
+              disabled={isReadOnly}
+              value={formData.engineerRemarks}
+              onChange={(e) =>
+                setFormData({ ...formData, engineerRemarks: e.target.value })
+              }
+              placeholder="Add any additional observations or follow-up notes..."
+              className={textareaClass}
+            />
+          </section>
         </div>
 
         {/* Form Footer Actions */}
         {!isReadOnly && (
-          <div className="px-6 py-4 bg-[#f8fafc] border-t border-[#cbd5e1] flex flex-wrap items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={handleSaveDraft}
-              className="h-10 px-5 rounded-xl border border-[#cbd5e1] bg-white hover:bg-[#f1f5f9] text-[#334155] text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <Save className="w-4 h-4" />
-              <span>Save Draft</span>
-            </button>
-            <button
-              type="submit"
-              className="h-10 px-6 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white text-xs font-bold shadow-[0_6px_16px_rgba(11,87,208,0.22)] inline-flex items-center gap-2 transition-all cursor-pointer"
-            >
-              <Send className="w-4 h-4" />
-              <span>Submit RCA</span>
-            </button>
+          <div className="px-5 sm:px-6 py-4 bg-[#f8fafc] border-t border-[#f1f5f9] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+            <p className="text-[11px] font-semibold text-[#64748b]">
+              <span className="text-[#dc2626]">*</span> Required fields must be
+              completed before submitting.
+            </p>
+            <div className="flex items-center gap-2 sm:gap-3">
+              <button
+                type="button"
+                onClick={handleSaveDraft}
+                className="flex-1 sm:flex-none h-10 px-5 rounded-xl border border-[#d6deeb] bg-white hover:bg-[#f1f5f9] text-[#334155] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                <span>Save Draft</span>
+              </button>
+              <button
+                type="submit"
+                className="flex-1 sm:flex-none h-10 px-6 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white text-xs font-bold shadow-[0_6px_16px_rgba(11,87,208,0.22)] inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+                <span>Submit RCA</span>
+              </button>
+            </div>
           </div>
         )}
       </form>

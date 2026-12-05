@@ -10,6 +10,7 @@ import {
   ClipboardList,
   ShieldCheck,
   Calendar,
+  CalendarClock,
   History,
   Boxes,
   Package,
@@ -47,15 +48,9 @@ const mainMenus = [
         permission: 'machines.view_status',
       },
       {
-        name: 'Checksheet',
-        path: '/machines/checksheet',
-        icon: ClipboardList,
-        permission: 'machines.view_status',
-      },
-      {
-        name: 'PM Checksheet',
-        path: '/machines/pm-checksheet',
-        icon: FileText,
+        name: 'Machine Inspection',
+        path: '/machines/inspection-schedule',
+        icon: CalendarClock,
         permission: 'machines.view_status',
       },
       {
@@ -228,15 +223,13 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen })
 
       {/* Sidebar Container */}
       <aside
-        className={`fixed top-0 left-0 z-50 h-screen bg-white border-r border-[#edf1f7] flex flex-col transition-all duration-300 ease-in-out ${
-          isCollapsed ? 'w-20' : 'w-68'
-        } ${isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+        className={`fixed top-0 left-0 z-50 h-screen bg-white border-r border-[#edf1f7] flex flex-col transition-all duration-300 ease-in-out ${isCollapsed ? 'w-20' : 'w-68'
+          } ${isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         {/* Top Brand / Logo Section with Toggle UI on the right side of Logo */}
         <div
-          className={`h-22 flex items-center border-b border-[#f1f5f9] shrink-0 ${
-            isCollapsed ? 'px-2 justify-center gap-1' : 'px-3.5 justify-between gap-2'
-          }`}
+          className={`h-22 flex items-center border-b border-[#f1f5f9] shrink-0 ${isCollapsed ? 'px-2 justify-center gap-1' : 'px-3.5 justify-between gap-2'
+            }`}
         >
           {!isCollapsed ? (
             <div className="flex items-center overflow-hidden flex-1">
@@ -308,23 +301,20 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen })
                       }}
                       title={isCollapsed ? menu.name : ''}
                       className={({ isActive }) =>
-                        `group flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-[13.5px] transition-all ${
-                          isCollapsed ? 'justify-center' : ''
-                        } ${
-                          isActive
-                            ? 'bg-[#0b57d0] text-white font-semibold shadow-[0_6px_16px_rgba(11,87,208,0.25)]'
-                            : 'text-[#334155] font-medium hover:bg-[#f4f7fb] hover:text-[#0f172a]'
+                        `group flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-[13.5px] transition-all ${isCollapsed ? 'justify-center' : ''
+                        } ${isActive
+                          ? 'bg-[#0b57d0] text-white font-semibold shadow-[0_6px_16px_rgba(11,87,208,0.25)]'
+                          : 'text-[#334155] font-medium hover:bg-[#f4f7fb] hover:text-[#0f172a]'
                         }`
                       }
                     >
                       {({ isActive }) => (
                         <>
                           <Icon
-                            className={`w-[18px] h-[18px] shrink-0 transition-colors ${
-                              isActive
-                                ? 'text-white'
-                                : 'text-[#475569] group-hover:text-[#0f172a]'
-                            }`}
+                            className={`w-[18px] h-[18px] shrink-0 transition-colors ${isActive
+                              ? 'text-white'
+                              : 'text-[#475569] group-hover:text-[#0f172a]'
+                              }`}
                           />
                           {!isCollapsed && <span className="truncate">{menu.name}</span>}
                         </>
@@ -341,25 +331,22 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen })
                     type="button"
                     onClick={() => handleMainMenuClick(menu.id)}
                     title={isCollapsed ? menu.name : ''}
-                    className={`w-full group flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-[13.5px] transition-all cursor-pointer ${
-                      isCollapsed ? 'justify-center' : ''
-                    } ${
-                      isParentActive
+                    className={`w-full group flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-[13.5px] transition-all cursor-pointer ${isCollapsed ? 'justify-center' : ''
+                      } ${isParentActive
                         ? 'bg-[#0b57d0] text-white font-semibold shadow-[0_6px_16px_rgba(11,87,208,0.25)]'
                         : isExpanded
                           ? 'bg-[#eef4ff] text-[#0b57d0] font-semibold'
                           : 'text-[#334155] font-medium hover:bg-[#f4f7fb] hover:text-[#0f172a]'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <Icon
-                        className={`w-[18px] h-[18px] shrink-0 transition-colors ${
-                          isParentActive
-                            ? 'text-white'
-                            : isExpanded
-                              ? 'text-[#0b57d0]'
-                              : 'text-[#475569] group-hover:text-[#0f172a]'
-                        }`}
+                        className={`w-[18px] h-[18px] shrink-0 transition-colors ${isParentActive
+                          ? 'text-white'
+                          : isExpanded
+                            ? 'text-[#0b57d0]'
+                            : 'text-[#475569] group-hover:text-[#0f172a]'
+                          }`}
                       />
                       {!isCollapsed && <span className="truncate">{menu.name}</span>}
                     </div>
@@ -368,9 +355,8 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen })
                       <span className="shrink-0">
                         {isExpanded ? (
                           <ChevronDown
-                            className={`w-4 h-4 transition-transform duration-200 ${
-                              isParentActive ? 'text-white' : 'text-[#0b57d0]'
-                            }`}
+                            className={`w-4 h-4 transition-transform duration-200 ${isParentActive ? 'text-white' : 'text-[#0b57d0]'
+                              }`}
                           />
                         ) : (
                           <ChevronRight className="w-4 h-4 text-[#94a3b8] group-hover:text-[#475569] transition-transform duration-200" />
@@ -382,11 +368,10 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen })
                   {/* Animated Expandable Sub-Menus */}
                   {!isCollapsed && (
                     <div
-                      className={`grid transition-all duration-300 ease-in-out ${
-                        isExpanded
-                          ? 'grid-rows-[1fr] opacity-100 mt-1'
-                          : 'grid-rows-[0fr] opacity-0'
-                      }`}
+                      className={`grid transition-all duration-300 ease-in-out ${isExpanded
+                        ? 'grid-rows-[1fr] opacity-100 mt-1'
+                        : 'grid-rows-[0fr] opacity-0'
+                        }`}
                     >
                       <div className="overflow-hidden">
                         <ul className="ml-5 pl-3 border-l-2 border-[#e2e8f0] space-y-1 py-0.5">
@@ -399,21 +384,19 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen })
                                   end
                                   onClick={() => setIsMobileOpen(false)}
                                   className={({ isActive }) =>
-                                    `group flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] transition-all ${
-                                      isActive
-                                        ? 'bg-[#eef4ff] text-[#0b57d0] font-bold'
-                                        : 'text-[#64748b] font-medium hover:bg-[#f8fafc] hover:text-[#0f172a]'
+                                    `group flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] transition-all ${isActive
+                                      ? 'bg-[#eef4ff] text-[#0b57d0] font-bold'
+                                      : 'text-[#64748b] font-medium hover:bg-[#f8fafc] hover:text-[#0f172a]'
                                     }`
                                   }
                                 >
                                   {({ isActive }) => (
                                     <>
                                       <SubIcon
-                                        className={`w-4 h-4 shrink-0 transition-colors ${
-                                          isActive
-                                            ? 'text-[#0b57d0]'
-                                            : 'text-[#94a3b8] group-hover:text-[#475569]'
-                                        }`}
+                                        className={`w-4 h-4 shrink-0 transition-colors ${isActive
+                                          ? 'text-[#0b57d0]'
+                                          : 'text-[#94a3b8] group-hover:text-[#475569]'
+                                          }`}
                                       />
                                       <span className="truncate">{sub.name}</span>
                                     </>
@@ -438,9 +421,8 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen })
             type="button"
             onClick={handleLogout}
             title={isCollapsed ? 'Logout' : ''}
-            className={`w-full group flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-[13.5px] font-semibold text-red-600 hover:bg-red-50 transition-all cursor-pointer ${
-              isCollapsed ? 'justify-center' : ''
-            }`}
+            className={`w-full group flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-[13.5px] font-semibold text-red-600 hover:bg-red-50 transition-all cursor-pointer ${isCollapsed ? 'justify-center' : ''
+              }`}
           >
             <LogOut className="w-[18px] h-[18px] shrink-0" />
             {!isCollapsed && <span className="truncate">Logout</span>}

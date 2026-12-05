@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import {
   Plus,
   Eye,
-  Check,
   Calendar,
   RotateCcw,
   Wrench,
@@ -12,9 +11,12 @@ import {
   Clock,
   ShieldCheck,
   Upload,
+  UserCheck,
+  ExternalLink,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useBreakdowns } from '../../context/BreakdownContext';
+import { useMachines } from '../../context/MachineContext';
 import Modal from '../../components/common/Modal';
 import StatusBadge from '../../components/common/StatusBadge';
 import SearchInput from '../../components/common/SearchInput';
@@ -32,22 +34,87 @@ import {
   formatDowntime,
   formatDateTimeDisplay,
 } from './breakdownData';
+import { RCA_STATUS_VARIANTS } from './rcaData';
 
-const formatNowTimestamp = () => {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  const hh = String(now.getHours()).padStart(2, '0');
-  const min = String(now.getMinutes()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
-};
+const MAX_IMAGE_DIMENSION = 1280;
+const COMPRESS_THRESHOLD_BYTES = 350 * 1024;
+
+// Convert uploaded image File into a persistent Data URL safe for localStorage
+const readImageFileAsDataUrl = (file) =>
+  new Promise((resolve, reject) => {
+    if (!file || !file.type || !file.type.startsWith('image/')) {
+      reject(new Error('Please select a valid image file (JPG, PNG, WebP).'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read the selected image file.'));
+    reader.onload = () => {
+      const rawDataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawDataUrl) {
+        reject(new Error('Selected image could not be processed.'));
+        return;
+      }
+
+      // Keep small images or SVGs as-is
+      if (file.size <= COMPRESS_THRESHOLD_BYTES || file.type === 'image/svg+xml') {
+        resolve(rawDataUrl);
+        return;
+      }
+
+      // Downscale/compress larger photos so localStorage quota is preserved
+      const img = new Image();
+      img.onerror = () => resolve(rawDataUrl);
+      img.onload = () => {
+        try {
+          let { width, height } = img;
+          if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION) {
+            const scale = Math.min(
+              MAX_IMAGE_DIMENSION / width,
+              MAX_IMAGE_DIMENSION / height
+            );
+            width = Math.round(width * scale);
+            height = Math.round(height * scale);
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(rawDataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, width, height);
+          const compressed = canvas.toDataURL('image/jpeg', 0.82);
+          resolve(compressed.length < rawDataUrl.length ? compressed : rawDataUrl);
+        } catch {
+          resolve(rawDataUrl);
+        }
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
 
 const BreakdownManagement = () => {
   const navigate = useNavigate();
-  const { breakdowns, addBreakdown, updateBreakdown, getRcaByBreakdownId } =
-    useBreakdowns();
-  const { activeRole } = useAuth();
+  const {
+    breakdowns,
+    addBreakdown,
+    updateBreakdown,
+    getRcaByBreakdownId,
+    getNextBreakdownId,
+  } = useBreakdowns();
+  const { machines } = useMachines();
+  const { activeRole, user } = useAuth();
+
+  // Shared machine catalog from MachineContext (falls back to static MACHINE_CATALOG if empty)
+  const machineCatalog = machines.length > 0 ? machines : MACHINE_CATALOG;
+  const machineById = machineCatalog.reduce((acc, m) => {
+    acc[m.id] = m;
+    return acc;
+  }, {});
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -58,41 +125,46 @@ const BreakdownManagement = () => {
   // Modals State
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [selectedBreakdownId, setSelectedBreakdownId] = useState(null);
-  const [managingBreakdownId, setManagingBreakdownId] = useState(null);
+  const [repairUpdateBreakdownId, setRepairUpdateBreakdownId] = useState(null);
 
   // Report Breakdown Form State (Technician / Production Engineer)
   const [reportForm, setReportForm] = useState({
     machineId: MACHINE_CATALOG[0].id,
-    plantLine: MACHINE_CATALOG[0].line,
     breakdownDate: '2026-11-21',
     startTimeOnly: '10:00',
     category: 'Mechanical',
     priority: 'High',
     problemDescription: '',
-    reportedBy: 'Suresh Nair',
+    reportedBy: '',
     imageName: '',
     imageUrl: null,
   });
+  const [isReadingImage, setIsReadingImage] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState('');
 
-  // Engineer Manage Form State
-  const [manageForm, setManageForm] = useState({
-    assignedEngineer: ENGINEER_OPTIONS[0],
+  // Engineer Repair Update Form State (no engineer assignment control)
+  const [repairForm, setRepairForm] = useState({
     status: 'Under Inspection',
     repairStartTime: '',
     actualRepairCompletionTime: '',
     engineerRemarks: '',
   });
 
-  // Admin Closure Form State (inside View Details modal)
-  const [adminRemarksInput, setAdminRemarksInput] = useState('');
+  // Admin Engineer Assignment State (inside View Details modal)
+  const [assignEngineerInput, setAssignEngineerInput] = useState(
+    ENGINEER_OPTIONS[0]
+  );
+  const [assignFeedback, setAssignFeedback] = useState('');
 
   const selectedBreakdown =
     breakdowns.find((b) => b.breakdownId === selectedBreakdownId) || null;
-  const managingBreakdown =
-    breakdowns.find((b) => b.breakdownId === managingBreakdownId) || null;
+  const repairUpdateBreakdown =
+    breakdowns.find((b) => b.breakdownId === repairUpdateBreakdownId) || null;
 
   const canReportBreakdown =
-    activeRole === 'Technician' || activeRole === 'Production Engineer';
+    activeRole === 'Admin' ||
+    activeRole === 'Technician' ||
+    activeRole === 'Production Engineer';
 
   // Role-based record visibility
   const roleScopedBreakdowns = breakdowns.filter((item) => {
@@ -108,6 +180,7 @@ const BreakdownManagement = () => {
 
   // Filtered breakdowns
   const filteredBreakdowns = roleScopedBreakdowns.filter((item) => {
+    const machineMeta = machineById[item.machineId];
     const matchesStatus =
       statusFilter === 'All Status' || item.status === statusFilter;
     const matchesPriority =
@@ -116,12 +189,19 @@ const BreakdownManagement = () => {
     const q = searchQuery.trim().toLowerCase();
     const matchesSearch =
       !q ||
-      item.breakdownId.toLowerCase().includes(q) ||
-      item.machineId.toLowerCase().includes(q) ||
-      item.machineName.toLowerCase().includes(q) ||
-      item.category.toLowerCase().includes(q) ||
-      item.reportedBy.toLowerCase().includes(q) ||
-      item.assignedEngineer.toLowerCase().includes(q);
+      [
+        item.breakdownId,
+        item.machineId,
+        machineMeta?.name || item.machineName,
+        machineMeta?.model,
+        machineMeta?.serialNo,
+        item.category,
+        item.problemDescription,
+        item.reportedBy,
+        item.assignedEngineer,
+      ]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
     return matchesStatus && matchesPriority && matchesDate && matchesSearch;
   });
 
@@ -148,11 +228,11 @@ const BreakdownManagement = () => {
 
   // Open Report Breakdown Modal
   const handleOpenReportModal = () => {
-    const defaultReporter =
-      activeRole === 'Production Engineer' ? 'Priya Deshmukh' : 'Suresh Nair';
+    if (!canReportBreakdown) return;
+    const defaultReporter = user?.name || activeRole || 'Technician';
+    const firstMachine = machineCatalog[0] || MACHINE_CATALOG[0];
     setReportForm({
-      machineId: MACHINE_CATALOG[0].id,
-      plantLine: MACHINE_CATALOG[0].line,
+      machineId: firstMachine.id,
       breakdownDate: '2026-11-21',
       startTimeOnly: '10:00',
       category: 'Mechanical',
@@ -162,40 +242,57 @@ const BreakdownManagement = () => {
       imageName: '',
       imageUrl: null,
     });
+    setIsReadingImage(false);
+    setImageUploadError('');
     setIsReportModalOpen(true);
   };
 
   const handleReportMachineChange = (machineId) => {
-    const found = MACHINE_CATALOG.find((m) => m.id === machineId);
     setReportForm((prev) => ({
       ...prev,
       machineId,
-      plantLine: found ? found.line : prev.plantLine,
     }));
   };
 
-  const handleReportImageChange = (e) => {
+  const handleReportImageChange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setReportForm((prev) => ({
-      ...prev,
-      imageName: file.name,
-      imageUrl: URL.createObjectURL(file),
-    }));
+
+    setImageUploadError('');
+    setIsReadingImage(true);
+    try {
+      const persistentDataUrl = await readImageFileAsDataUrl(file);
+      setReportForm((prev) => ({
+        ...prev,
+        imageName: file.name,
+        imageUrl: persistentDataUrl,
+      }));
+    } catch (err) {
+      setImageUploadError(
+        err?.message || 'Unable to process the selected image.'
+      );
+      setReportForm((prev) => ({
+        ...prev,
+        imageName: '',
+        imageUrl: null,
+      }));
+    } finally {
+      setIsReadingImage(false);
+    }
   };
 
   const handleReportSubmit = (e) => {
     e.preventDefault();
+    if (!canReportBreakdown) return;
     const machineObj =
-      MACHINE_CATALOG.find((m) => m.id === reportForm.machineId) ||
+      machineById[reportForm.machineId] ||
+      machineCatalog[0] ||
       MACHINE_CATALOG[0];
-    const nextNum = String(44 + breakdowns.length).padStart(3, '0');
 
     const newRecord = {
-      breakdownId: `BD-2026-${nextNum}`,
+      breakdownId: getNextBreakdownId(),
       machineId: machineObj.id,
       machineName: machineObj.name,
-      plantLine: reportForm.plantLine.trim() || machineObj.line,
       breakdownDate: reportForm.breakdownDate,
       breakdownStartTime: `${reportForm.breakdownDate}T${reportForm.startTimeOnly}`,
       repairStartTime: '',
@@ -220,78 +317,88 @@ const BreakdownManagement = () => {
     setIsReportModalOpen(false);
   };
 
-  // Open Engineer Manage Modal
-  const handleOpenManageModal = (item) => {
-    setManagingBreakdownId(item.breakdownId);
-    setManageForm({
-      assignedEngineer:
-        item.assignedEngineer === 'Unassigned'
-          ? ENGINEER_OPTIONS[0]
-          : item.assignedEngineer,
-      status: item.status === 'Reported' ? 'Assigned' : item.status,
+  // Open Engineer Repair Update Modal
+  const handleOpenRepairModal = (item) => {
+    setRepairUpdateBreakdownId(item.breakdownId);
+    setRepairForm({
+      status: item.status === 'Reported' ? 'Under Inspection' : item.status,
       repairStartTime: item.repairStartTime || item.breakdownStartTime,
       actualRepairCompletionTime: item.actualRepairCompletionTime || '',
       engineerRemarks: item.engineerRemarks || '',
     });
   };
 
-  const handleManageSubmit = (e) => {
+  const handleRepairSubmit = (e) => {
     e.preventDefault();
-    if (!managingBreakdown) return;
+    if (!repairUpdateBreakdown) return;
 
     const computedDowntime = calculateDowntimeMinutes(
-      managingBreakdown.breakdownStartTime,
-      manageForm.actualRepairCompletionTime
+      repairUpdateBreakdown.breakdownStartTime,
+      repairForm.actualRepairCompletionTime
     );
+    const linkedRca = getRcaByBreakdownId(repairUpdateBreakdown.breakdownId);
 
-    let nextStatus = manageForm.status;
+    let nextStatus = repairForm.status;
     // Automatically flag RCA Required when repair finishes with downtime > 30 mins and no RCA yet
     if (
       computedDowntime !== null &&
       computedDowntime > 30 &&
-      !managingBreakdown.rca &&
+      !linkedRca &&
+      !repairUpdateBreakdown.rca &&
       (nextStatus === 'Resolved' || nextStatus === 'Under Repair')
     ) {
       nextStatus = 'RCA Required';
     }
 
-    updateBreakdown(managingBreakdown.breakdownId, {
-      assignedEngineer: manageForm.assignedEngineer,
+    updateBreakdown(repairUpdateBreakdown.breakdownId, {
       status: nextStatus,
-      repairStartTime: manageForm.repairStartTime,
-      actualRepairCompletionTime: manageForm.actualRepairCompletionTime,
-      engineerRemarks: manageForm.engineerRemarks.trim(),
+      repairStartTime: repairForm.repairStartTime,
+      actualRepairCompletionTime: repairForm.actualRepairCompletionTime,
+      engineerRemarks: repairForm.engineerRemarks.trim(),
     });
 
-    setManagingBreakdownId(null);
+    setRepairUpdateBreakdownId(null);
   };
 
   // Open Details Modal
   const handleOpenDetails = (item) => {
     setSelectedBreakdownId(item.breakdownId);
-    setAdminRemarksInput(item.adminRemarks || '');
+    setAssignEngineerInput(
+      item.assignedEngineer && item.assignedEngineer !== 'Unassigned'
+        ? item.assignedEngineer
+        : ENGINEER_OPTIONS[0]
+    );
+    setAssignFeedback('');
   };
 
-  // Admin: Approve RCA & Close Breakdown (separate from Actual Repair Completion Time)
-  const handleAdminCloseBreakdown = () => {
-    if (!selectedBreakdown) return;
-    const now = formatNowTimestamp();
+  // Admin: Assign or Reassign Engineer
+  const handleAdminAssignEngineer = () => {
+    if (
+      !selectedBreakdown ||
+      activeRole !== 'Admin' ||
+      selectedBreakdown.status === 'Closed' ||
+      !assignEngineerInput
+    ) {
+      return;
+    }
+
+    const nextStatus =
+      selectedBreakdown.status === 'Reported'
+        ? 'Assigned'
+        : selectedBreakdown.status;
 
     updateBreakdown(selectedBreakdown.breakdownId, {
-      status: 'Closed',
-      adminRemarks:
-        adminRemarksInput.trim() ||
-        'RCA and corrective actions verified. Breakdown formally closed by Admin.',
-      closedBy: 'Rajesh Kumar (Admin)',
-      closedAt: now,
+      assignedEngineer: assignEngineerInput,
+      status: nextStatus,
     });
+    setAssignFeedback(`Assigned to ${assignEngineerInput}.`);
   };
 
-  // Live downtime preview inside Engineer Manage Modal
-  const managePreviewDowntime = managingBreakdown
+  // Live downtime preview inside Engineer Repair Update Modal
+  const repairPreviewDowntime = repairUpdateBreakdown
     ? calculateDowntimeMinutes(
-      managingBreakdown.breakdownStartTime,
-      manageForm.actualRepairCompletionTime
+      repairUpdateBreakdown.breakdownStartTime,
+      repairForm.actualRepairCompletionTime
     )
     : null;
 
@@ -303,16 +410,6 @@ const BreakdownManagement = () => {
           <h2 className="text-base sm:text-lg font-extrabold text-[#0f172a]">
             Breakdown Management Workflow
           </h2>
-          <p className="text-xs font-medium text-[#64748b] mt-0.5">
-            {activeRole === 'Technician' &&
-              'Technician View (Suresh Nair): Report machine breakdowns and track your reported records.'}
-            {activeRole === 'Production Engineer' &&
-              'Production Engineer View (Priya Deshmukh): Report line breakdowns and monitor recovery status.'}
-            {activeRole === 'Engineer' &&
-              'Engineer View (Karan Mehta): Inspect, manage repairs, record completion time, and submit RCA (>30 mins downtime).'}
-            {activeRole === 'Admin' &&
-              'Admin View (Rajesh Kumar): Review all breakdowns, verify RCA submissions, and formally close records.'}
-          </p>
         </div>
       </section>
 
@@ -426,24 +523,26 @@ const BreakdownManagement = () => {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#f8fafc] border-b border-[#f1f5f9] text-[11px] font-bold text-[#64748b] uppercase tracking-wider">
-                <th className="py-3.5 px-4">Breakdown ID</th>
-                <th className="py-3.5 px-4">Machine</th>
-                <th className="py-3.5 px-4">Category &amp; Priority</th>
-                <th className="py-3.5 px-4">Reported By</th>
-                <th className="py-3.5 px-4">Assigned Engineer</th>
-                <th className="py-3.5 px-4">Breakdown Start</th>
-                <th className="py-3.5 px-4">Downtime</th>
-                <th className="py-3.5 px-4">Status</th>
-                <th className="py-3.5 px-4 text-right">Actions</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Breakdown ID</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Machine ID</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Machine Name</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Breakdown Type</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Reported Date &amp; Time</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Assigned Engineer</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Downtime</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
+                <th className="py-3.5 px-4 text-right whitespace-nowrap">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#f1f5f9] text-[13px]">
               {paginatedBreakdowns.map((item) => {
+                const machineMeta = machineById[item.machineId];
                 const downtimeMins = calculateDowntimeMinutes(
                   item.breakdownStartTime,
                   item.actualRepairCompletionTime
                 );
                 const exceeds30 = downtimeMins !== null && downtimeMins > 30;
+                const linkedRca = getRcaByBreakdownId(item.breakdownId);
 
                 return (
                   <tr
@@ -456,13 +555,11 @@ const BreakdownManagement = () => {
                     <td className="py-3.5 px-4 font-bold text-[#0f172a] whitespace-nowrap">
                       {item.breakdownId}
                     </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <span className="font-bold text-[#0b57d0] block">
-                        {item.machineId}
-                      </span>
-                      <span className="text-xs font-semibold text-[#0f172a]">
-                        {item.machineName}
-                      </span>
+                    <td className="py-3.5 px-4 font-bold text-[#0b57d0] whitespace-nowrap">
+                      {item.machineId}
+                    </td>
+                    <td className="py-3.5 px-4 font-semibold text-[#0f172a] whitespace-nowrap">
+                      {machineMeta?.name || item.machineName}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <div className="flex items-center gap-1.5">
@@ -476,19 +573,11 @@ const BreakdownManagement = () => {
                         />
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <span className="font-semibold text-[#0f172a] block">
-                        {item.reportedBy}
-                      </span>
-                      <span className="text-[11px] text-[#64748b]">
-                        {item.reportedByRole}
-                      </span>
+                    <td className="py-3.5 px-4 text-[#64748b] whitespace-nowrap">
+                      {formatDateTimeDisplay(item.breakdownStartTime)}
                     </td>
                     <td className="py-3.5 px-4 font-medium text-[#334155] whitespace-nowrap">
                       {item.assignedEngineer}
-                    </td>
-                    <td className="py-3.5 px-4 text-[#64748b] whitespace-nowrap">
-                      {formatDateTimeDisplay(item.breakdownStartTime)}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <div className="flex flex-col gap-0.5">
@@ -519,11 +608,11 @@ const BreakdownManagement = () => {
                         <>
                           <button
                             type="button"
-                            onClick={() => handleOpenManageModal(item)}
+                            onClick={() => handleOpenRepairModal(item)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#f3f6fb] hover:bg-[#e2e8f0] text-[#334155] text-xs font-bold transition-colors cursor-pointer"
                           >
                             <Wrench className="w-3.5 h-3.5" />
-                            <span>Manage</span>
+                            <span>Repair Update</span>
                           </button>
 
                           {exceeds30 && (
@@ -539,11 +628,7 @@ const BreakdownManagement = () => {
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#feeceb] hover:bg-[#dc2626] text-[#b91c1c] hover:text-white text-xs font-bold transition-all cursor-pointer"
                             >
                               <FileText className="w-3.5 h-3.5" />
-                              <span>
-                                {getRcaByBreakdownId(item.breakdownId)
-                                  ? 'Open RCA'
-                                  : 'Fill RCA'}
-                              </span>
+                              <span>{linkedRca ? 'Open RCA' : 'Fill RCA'}</span>
                             </button>
                           )}
                         </>
@@ -583,47 +668,30 @@ const BreakdownManagement = () => {
         />
       </section>
 
-      {/* Modal 1: Report Breakdown Form (Technician & Production Engineer) */}
+      {/* Modal 1: Report Breakdown Form (Admin, Technician & Production Engineer) */}
       <Modal
-        isOpen={isReportModalOpen}
+        isOpen={isReportModalOpen && canReportBreakdown}
         onClose={() => setIsReportModalOpen(false)}
         title="Report Machine Breakdown"
         subtitle="Log a machine fault with start time, category, priority, and optional image"
         scrollable
       >
         <form onSubmit={handleReportSubmit} className="p-6 overflow-y-auto space-y-4 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-bold text-[#334155] mb-1.5">
-                Machine Name / Machine ID *
-              </label>
-              <select
-                value={reportForm.machineId}
-                onChange={(e) => handleReportMachineChange(e.target.value)}
-                className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-semibold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
-              >
-                {MACHINE_CATALOG.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.id} — {m.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-bold text-[#334155] mb-1.5">
-                Plant / Department / Production Line *
-              </label>
-              <input
-                type="text"
-                required
-                value={reportForm.plantLine}
-                onChange={(e) =>
-                  setReportForm({ ...reportForm, plantLine: e.target.value })
-                }
-                className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-semibold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
-              />
-            </div>
+          <div>
+            <label className="block font-bold text-[#334155] mb-1.5">
+              Machine Name / Machine ID *
+            </label>
+            <select
+              value={reportForm.machineId}
+              onChange={(e) => handleReportMachineChange(e.target.value)}
+              className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-semibold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
+            >
+              {machineCatalog.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.id} — {m.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -734,9 +802,13 @@ const BreakdownManagement = () => {
               Image Upload (Optional)
             </label>
             <label className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#f8fafc] border border-dashed border-[#cbd5e1] hover:border-[#0b57d0] cursor-pointer">
-              <span className="inline-flex items-center gap-2 text-[#475569] font-semibold">
-                <Upload className="w-4 h-4 text-[#0b57d0]" />
-                <span>{reportForm.imageName || 'Attach fault photo (JPG / PNG)'}</span>
+              <span className="inline-flex items-center gap-2 text-[#475569] font-semibold min-w-0">
+                <Upload className="w-4 h-4 text-[#0b57d0] shrink-0" />
+                <span className="truncate">
+                  {isReadingImage
+                    ? 'Processing image...'
+                    : reportForm.imageName || 'Attach fault photo (JPG / PNG)'}
+                </span>
               </span>
               <input
                 type="file"
@@ -745,6 +817,36 @@ const BreakdownManagement = () => {
                 className="hidden"
               />
             </label>
+            {imageUploadError && (
+              <p className="mt-1.5 text-[11px] font-semibold text-[#dc2626]">
+                {imageUploadError}
+              </p>
+            )}
+            {reportForm.imageUrl && (
+              <div className="mt-2 flex items-center gap-3 p-2 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
+                <img
+                  src={reportForm.imageUrl}
+                  alt={reportForm.imageName || 'Uploaded breakdown attachment'}
+                  className="w-12 h-12 rounded-lg object-cover border border-[#e2e8f0] shrink-0"
+                />
+                <span className="text-[11px] font-semibold text-[#334155] truncate flex-1">
+                  {reportForm.imageName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setReportForm((prev) => ({
+                      ...prev,
+                      imageName: '',
+                      imageUrl: null,
+                    }))
+                  }
+                  className="text-[11px] font-bold text-[#dc2626] hover:underline cursor-pointer shrink-0"
+                >
+                  Remove
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="pt-2 flex items-center justify-end gap-2.5 border-t border-[#f1f5f9]">
@@ -757,87 +859,66 @@ const BreakdownManagement = () => {
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white font-bold shadow-[0_6px_16px_rgba(11,87,208,0.22)] cursor-pointer"
+              disabled={isReadingImage}
+              className="px-5 py-2 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] disabled:opacity-60 text-white font-bold shadow-[0_6px_16px_rgba(11,87,208,0.22)] cursor-pointer"
             >
-              Submit Breakdown Report
+              {isReadingImage ? 'Processing Image...' : 'Submit Breakdown Report'}
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* Modal 2: Engineer Review & Manage Breakdown */}
+      {/* Modal 2: Engineer Repair Update */}
       <Modal
-        isOpen={Boolean(managingBreakdown)}
-        onClose={() => setManagingBreakdownId(null)}
+        isOpen={Boolean(repairUpdateBreakdown)}
+        onClose={() => setRepairUpdateBreakdownId(null)}
         title={
-          managingBreakdown
-            ? `Manage Breakdown — ${managingBreakdown.breakdownId}`
-            : 'Manage Breakdown'
+          repairUpdateBreakdown
+            ? `Repair Update — ${repairUpdateBreakdown.breakdownId}`
+            : 'Repair Update'
         }
         subtitle={
-          managingBreakdown
-            ? `${managingBreakdown.machineId} • ${managingBreakdown.machineName}`
+          repairUpdateBreakdown
+            ? `${repairUpdateBreakdown.machineId} • ${repairUpdateBreakdown.machineName}`
             : ''
         }
         scrollable
       >
-        {managingBreakdown && (
-          <form onSubmit={handleManageSubmit} className="p-6 overflow-y-auto space-y-4 text-xs">
+        {repairUpdateBreakdown && (
+          <form onSubmit={handleRepairSubmit} className="p-6 overflow-y-auto space-y-4 text-xs">
             <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7] space-y-1">
               <p className="text-[#64748b]">
                 Breakdown Start Time:{' '}
                 <strong className="text-[#0f172a]">
-                  {formatDateTimeDisplay(managingBreakdown.breakdownStartTime)}
+                  {formatDateTimeDisplay(repairUpdateBreakdown.breakdownStartTime)}
                 </strong>
               </p>
-              <p className="text-[#475569]">{managingBreakdown.problemDescription}</p>
+              <p className="text-[#475569]">{repairUpdateBreakdown.problemDescription}</p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block font-bold text-[#334155] mb-1.5">
-                  Assigned Engineer
-                </label>
-                <select
-                  value={manageForm.assignedEngineer}
-                  onChange={(e) =>
-                    setManageForm({ ...manageForm, assignedEngineer: e.target.value })
-                  }
-                  className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
-                >
-                  {ENGINEER_OPTIONS.map((eng) => (
-                    <option key={eng} value={eng}>
-                      {eng}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-bold text-[#334155] mb-1.5">
-                  Breakdown Status
-                </label>
-                <select
-                  value={manageForm.status}
-                  onChange={(e) =>
-                    setManageForm({ ...manageForm, status: e.target.value })
-                  }
-                  className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
-                >
-                  {[
-                    'Assigned',
-                    'Under Inspection',
-                    'Under Repair',
-                    'RCA Required',
-                    'RCA Submitted',
-                    'Resolved',
-                  ].map((st) => (
-                    <option key={st} value={st}>
-                      {st}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div>
+              <label className="block font-bold text-[#334155] mb-1.5">
+                Breakdown Status
+              </label>
+              <select
+                value={repairForm.status}
+                onChange={(e) =>
+                  setRepairForm({ ...repairForm, status: e.target.value })
+                }
+                className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
+              >
+                {[
+                  'Assigned',
+                  'Under Inspection',
+                  'Under Repair',
+                  'RCA Required',
+                  'Resolved',
+                ].map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -847,9 +928,9 @@ const BreakdownManagement = () => {
                 </label>
                 <input
                   type="datetime-local"
-                  value={manageForm.repairStartTime}
+                  value={repairForm.repairStartTime}
                   onChange={(e) =>
-                    setManageForm({ ...manageForm, repairStartTime: e.target.value })
+                    setRepairForm({ ...repairForm, repairStartTime: e.target.value })
                   }
                   className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
                 />
@@ -861,10 +942,10 @@ const BreakdownManagement = () => {
                 </label>
                 <input
                   type="datetime-local"
-                  value={manageForm.actualRepairCompletionTime}
+                  value={repairForm.actualRepairCompletionTime}
                   onChange={(e) =>
-                    setManageForm({
-                      ...manageForm,
+                    setRepairForm({
+                      ...repairForm,
                       actualRepairCompletionTime: e.target.value,
                     })
                   }
@@ -875,21 +956,21 @@ const BreakdownManagement = () => {
 
             {/* Live Downtime Calculation Preview */}
             <div
-              className={`p-3.5 rounded-xl border flex items-start gap-2.5 ${managePreviewDowntime !== null && managePreviewDowntime > 30
+              className={`p-3.5 rounded-xl border flex items-start gap-2.5 ${repairPreviewDowntime !== null && repairPreviewDowntime > 30
                 ? 'bg-[#feeceb] border-[#fecaca] text-[#991b1b]'
                 : 'bg-[#eef4ff]/60 border-[#dce7ff] text-[#1e3a8a]'
                 }`}
             >
-              {managePreviewDowntime !== null && managePreviewDowntime > 30 ? (
+              {repairPreviewDowntime !== null && repairPreviewDowntime > 30 ? (
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#dc2626]" />
               ) : (
                 <Clock className="w-4 h-4 shrink-0 mt-0.5 text-[#0b57d0]" />
               )}
               <div>
                 <p className="font-extrabold">
-                  Calculated Downtime: {formatDowntime(managePreviewDowntime)}
+                  Calculated Downtime: {formatDowntime(repairPreviewDowntime)}
                 </p>
-                {managePreviewDowntime !== null && managePreviewDowntime > 30 ? (
+                {repairPreviewDowntime !== null && repairPreviewDowntime > 30 ? (
                   <p className="mt-0.5 font-semibold">
                     Warning: Downtime crossed 30 minutes. Root Cause Analysis (RCA) is required and must be submitted to Admin.
                   </p>
@@ -907,9 +988,9 @@ const BreakdownManagement = () => {
               </label>
               <textarea
                 rows={3}
-                value={manageForm.engineerRemarks}
+                value={repairForm.engineerRemarks}
                 onChange={(e) =>
-                  setManageForm({ ...manageForm, engineerRemarks: e.target.value })
+                  setRepairForm({ ...repairForm, engineerRemarks: e.target.value })
                 }
                 placeholder="Enter diagnostic findings, parts replaced, and repair verification notes..."
                 className="w-full p-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-medium text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
@@ -919,7 +1000,7 @@ const BreakdownManagement = () => {
             <div className="pt-2 flex items-center justify-end gap-2.5 border-t border-[#f1f5f9]">
               <button
                 type="button"
-                onClick={() => setManagingBreakdownId(null)}
+                onClick={() => setRepairUpdateBreakdownId(null)}
                 className="px-4 py-2 rounded-xl border border-[#d6deeb] font-bold text-[#475569] hover:bg-[#f8fafc] cursor-pointer"
               >
                 Cancel
@@ -928,14 +1009,14 @@ const BreakdownManagement = () => {
                 type="submit"
                 className="px-5 py-2 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white font-bold shadow-[0_6px_16px_rgba(11,87,208,0.22)] cursor-pointer"
               >
-                Save Updates
+                Save Repair Update
               </button>
             </div>
           </form>
         )}
       </Modal>
 
-      {/* Modal 4: Breakdown Details & Admin Review / Closure */}
+      {/* Modal 3: Simplified Breakdown Details */}
       <Modal
         isOpen={Boolean(selectedBreakdown)}
         onClose={() => setSelectedBreakdownId(null)}
@@ -976,26 +1057,57 @@ const BreakdownManagement = () => {
               selectedBreakdown.actualRepairCompletionTime
             );
             const exceeds30 = downtimeMins !== null && downtimeMins > 30;
+            const linkedRca = getRcaByBreakdownId(selectedBreakdown.breakdownId);
+            const rcaStatusLabel = linkedRca
+              ? linkedRca.status
+              : exceeds30
+                ? 'RCA Required'
+                : 'Not Required';
+            const assignOptions =
+              selectedBreakdown.assignedEngineer &&
+              selectedBreakdown.assignedEngineer !== 'Unassigned' &&
+              !ENGINEER_OPTIONS.includes(selectedBreakdown.assignedEngineer)
+                ? [selectedBreakdown.assignedEngineer, ...ENGINEER_OPTIONS]
+                : ENGINEER_OPTIONS;
 
             return (
               <div className="p-6 overflow-y-auto space-y-5 text-xs">
-                {/* Downtime > 30m Warning */}
+                {/* Downtime > 30m Indicator */}
                 {exceeds30 && (
                   <div className="p-3.5 rounded-xl bg-[#feeceb] border border-[#fecaca] text-[#991b1b] flex items-center gap-2.5 font-bold">
                     <AlertTriangle className="w-4 h-4 text-[#dc2626] shrink-0" />
                     <span>
-                      Machine downtime ({formatDowntime(downtimeMins)}) exceeded 30 minutes — RCA review and Admin closure apply.
+                      Downtime ({formatDowntime(downtimeMins)}) exceeded 30 minutes — RCA Required.
                     </span>
                   </div>
                 )}
 
-                {/* Machine & Timeline Information */}
+                {/* Core Breakdown Summary */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
                   <div>
-                    <p className="text-[#64748b]">Machine &amp; Plant Line</p>
+                    <p className="text-[#64748b]">Breakdown ID</p>
                     <p className="font-bold text-[#0f172a] mt-0.5">
-                      {selectedBreakdown.machineId} • {selectedBreakdown.plantLine}
+                      {selectedBreakdown.breakdownId}
                     </p>
+                  </div>
+                  <div>
+                    <p className="text-[#64748b]">Machine</p>
+                    <p className="font-bold text-[#0f172a] mt-0.5">
+                      {selectedBreakdown.machineId} — {selectedBreakdown.machineName}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[#64748b]">Type &amp; Priority</p>
+                    <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                      <span className="font-bold text-[#0f172a]">
+                        {selectedBreakdown.category}
+                      </span>
+                      <StatusBadge
+                        status={selectedBreakdown.priority}
+                        variant={PRIORITY_VARIANTS[selectedBreakdown.priority] || 'blue'}
+                        className="px-2 py-0.5 text-[10.5px]"
+                      />
+                    </div>
                   </div>
                   <div>
                     <p className="text-[#64748b]">Reported By</p>
@@ -1042,6 +1154,46 @@ const BreakdownManagement = () => {
                   </div>
                 </div>
 
+                {/* Admin-only Engineer Assignment Control */}
+                {activeRole === 'Admin' && selectedBreakdown.status !== 'Closed' && (
+                  <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7] space-y-2.5">
+                    <h4 className="font-extrabold text-[#0f172a] flex items-center gap-1.5">
+                      <UserCheck className="w-4 h-4 text-[#0b57d0]" />
+                      <span>Assign Engineer</span>
+                    </h4>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                      <select
+                        value={assignEngineerInput}
+                        onChange={(e) => {
+                          setAssignEngineerInput(e.target.value);
+                          setAssignFeedback('');
+                        }}
+                        className="flex-1 h-9 px-3 bg-white border border-[#d6deeb] rounded-xl text-xs font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
+                      >
+                        {assignOptions.map((eng) => (
+                          <option key={eng} value={eng}>
+                            {eng}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleAdminAssignEngineer}
+                        className="h-9 px-4 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
+                      >
+                        {selectedBreakdown.assignedEngineer === 'Unassigned'
+                          ? 'Assign Engineer'
+                          : 'Update Assignment'}
+                      </button>
+                    </div>
+                    {assignFeedback && (
+                      <p className="text-[11px] font-bold text-[#15803d]">
+                        {assignFeedback}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {/* Problem Description & Engineer Remarks */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
@@ -1069,125 +1221,101 @@ const BreakdownManagement = () => {
                   </div>
                 </div>
 
-                {/* RCA Details */}
-                <div className="p-4 rounded-xl bg-[#eef4ff]/50 border border-[#dce7ff] space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h4 className="font-extrabold text-[#0f172a] flex items-center gap-1.5">
+                {/* Compact RCA Status & Navigation */}
+                <div className="p-4 rounded-xl bg-[#eef4ff]/50 border border-[#dce7ff] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <FileText className="w-4 h-4 text-[#0b57d0]" />
-                      <span>Root Cause Analysis (RCA) Details</span>
-                    </h4>
-                    {activeRole === 'Engineer' &&
-                      exceeds30 &&
-                      selectedBreakdown.status !== 'Closed' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const targetId = selectedBreakdown.breakdownId;
-                            setSelectedBreakdownId(null);
-                            navigate(
-                              `/breakdowns/rca/form?breakdownId=${encodeURIComponent(
-                                targetId
-                              )}`
-                            );
-                          }}
-                          className="px-3 py-1 rounded-lg bg-[#0b57d0] text-white text-[11px] font-bold cursor-pointer"
-                        >
-                          {selectedBreakdown.rca ? 'Open RCA Form' : 'Fill RCA'}
-                        </button>
-                      )}
+                      <span className="font-extrabold text-[#0f172a]">
+                        RCA Status:
+                      </span>
+                      <StatusBadge
+                        status={rcaStatusLabel}
+                        variant={
+                          RCA_STATUS_VARIANTS[rcaStatusLabel] ||
+                          (exceeds30 ? 'red' : 'gray')
+                        }
+                        showDot={rcaStatusLabel !== 'Not Required'}
+                        className="px-2.5 py-0.5 text-[11px]"
+                      />
+                    </div>
+                    <p className="text-[#475569]">
+                      {linkedRca
+                        ? activeRole === 'Admin'
+                          ? `RCA ${linkedRca.rcaId} is linked. Review and approve/close it from RCA Management.`
+                          : `RCA ${linkedRca.rcaId} is linked to this breakdown.`
+                        : exceeds30
+                          ? 'Downtime exceeded 30 minutes. Engineer must submit the RCA report before Admin can close this breakdown.'
+                          : 'RCA is not required unless machine downtime exceeds 30 minutes.'}
+                    </p>
                   </div>
 
-                  {selectedBreakdown.rca ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                      <div>
-                        <p className="text-[#64748b]">Root Cause</p>
-                        <p className="font-bold text-[#0f172a] mt-0.5">
-                          {selectedBreakdown.rca.rootCause}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[#64748b]">Why It Happened</p>
-                        <p className="font-medium text-[#334155] mt-0.5">
-                          {selectedBreakdown.rca.whyHappened}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[#64748b]">Corrective Action</p>
-                        <p className="font-medium text-[#334155] mt-0.5">
-                          {selectedBreakdown.rca.correctiveAction}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[#64748b]">Preventive Action</p>
-                        <p className="font-medium text-[#334155] mt-0.5">
-                          {selectedBreakdown.rca.preventiveAction}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[#64748b]">Responsible Person</p>
-                        <p className="font-bold text-[#0b57d0] mt-0.5">
-                          {selectedBreakdown.rca.responsiblePerson}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[#64748b]">RCA Date</p>
-                        <p className="font-bold text-[#0f172a] mt-0.5">
-                          {selectedBreakdown.rca.rcaDate}
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-[#64748b]">
-                      {exceeds30
-                        ? 'RCA is required for this breakdown (>30 mins downtime) and has not been submitted yet.'
-                        : 'RCA not required unless machine downtime exceeds 30 minutes.'}
-                    </p>
-                  )}
-                </div>
-
-                {/* Admin Review & Closure Details */}
-                <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7] space-y-3">
-                  <h4 className="font-extrabold text-[#0f172a] flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-[#0b57d0]" />
-                    <span>Admin Review &amp; Closure Details</span>
-                  </h4>
-
-                  {activeRole === 'Admin' && selectedBreakdown.status !== 'Closed' ? (
-                    <div className="space-y-3">
-                      <textarea
-                        rows={2}
-                        value={adminRemarksInput}
-                        onChange={(e) => setAdminRemarksInput(e.target.value)}
-                        placeholder="Add Admin review remarks before approving and closing..."
-                        className="w-full p-3 bg-white border border-[#d6deeb] rounded-xl font-medium text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
-                      />
+                  <div className="flex items-center gap-2 shrink-0">
+                    {activeRole === 'Admin' && linkedRca && (
                       <button
                         type="button"
-                        onClick={handleAdminCloseBreakdown}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-xs font-bold transition-all cursor-pointer"
+                        onClick={() => {
+                          const targetRcaId = linkedRca.rcaId;
+                          setSelectedBreakdownId(null);
+                          navigate(
+                            `/breakdowns/rca/report?rcaId=${encodeURIComponent(
+                              targetRcaId
+                            )}`
+                          );
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white text-xs font-bold transition-colors cursor-pointer"
                       >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Approve &amp; Close Breakdown</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>View RCA Report</span>
                       </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-1 text-[#334155]">
-                      <p>
-                        {selectedBreakdown.adminRemarks ||
-                          'Pending Admin review and formal closure.'}
-                      </p>
-                      {selectedBreakdown.closedBy && (
-                        <p className="text-[11px] text-[#64748b]">
-                          Closed by{' '}
-                          <strong className="text-[#0f172a]">
-                            {selectedBreakdown.closedBy}
-                          </strong>{' '}
-                          at <strong>{selectedBreakdown.closedAt}</strong> (Admin closure time does not affect machine downtime).
-                        </p>
-                      )}
-                    </div>
-                  )}
+                    )}
+
+                    {activeRole === 'Engineer' && exceeds30 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetId = selectedBreakdown.breakdownId;
+                          setSelectedBreakdownId(null);
+                          navigate(
+                            `/breakdowns/rca/form?breakdownId=${encodeURIComponent(
+                              targetId
+                            )}`
+                          );
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>
+                          {linkedRca ? 'View RCA Report' : 'Fill RCA'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {/* Read-only Closure Info (only when already closed via RCA Management) */}
+                {selectedBreakdown.status === 'Closed' && (
+                  <div className="p-4 rounded-xl bg-[#e8f8ef]/60 border border-[#bbf7d0] space-y-1.5">
+                    <h4 className="font-extrabold text-[#15803d] flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-[#16a34a]" />
+                      <span>Closure Summary</span>
+                    </h4>
+                    {selectedBreakdown.adminRemarks && (
+                      <p className="text-[#334155]">
+                        {selectedBreakdown.adminRemarks}
+                      </p>
+                    )}
+                    {selectedBreakdown.closedBy && (
+                      <p className="text-[11px] text-[#475569]">
+                        Closed by{' '}
+                        <strong className="text-[#0f172a]">
+                          {selectedBreakdown.closedBy}
+                        </strong>{' '}
+                        at <strong>{selectedBreakdown.closedAt}</strong>
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })()}

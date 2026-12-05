@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BellRing,
+  Clock,
   Plus,
   Edit3,
   Eye,
@@ -17,30 +19,107 @@ import StatusBadge from '../../components/common/StatusBadge';
 import SearchInput from '../../components/common/SearchInput';
 import TablePagination from '../../components/common/TablePagination';
 import { usePagination } from '../../hooks/usePagination';
+import { loadFromStorage, saveToStorage } from '../../utils/storage';
 import {
+  MAIN_CATEGORIES,
+  MAIN_CATEGORY_STYLES,
   PART_CATEGORIES,
   UNIT_OPTIONS,
   MACHINE_OPTIONS,
   STOCK_OUT_PURPOSES,
   STAFF_OPTIONS,
+  STOCK_STATUS_VARIANTS,
+  getDefaultMainCategory,
   getStockStatus,
   initialSpareParts,
   initialStockTransactions,
 } from './inventoryData';
 
 const TODAY_DATE = '2026-11-24';
+const SPARE_PARTS_STORAGE_KEY = 'sanko_gosei_spare_parts_v2';
+const STOCK_TXNS_STORAGE_KEY = 'sanko_gosei_stock_txns_v2';
+const REORDER_ALERTS_STORAGE_KEY = 'sanko_gosei_reorder_alerts_v1';
+const REMIND_LATER_MS = 30 * 60 * 1000; // 30 minutes
+const getCurrentTimestampMs = () => Date.now();
+
+const SEVERITY_RANK = {
+  'Reorder Required': 1,
+  'Critical Stock': 2,
+  'Out of Stock': 3,
+};
+
+const loadInitialSpareParts = () => {
+  const stored = loadFromStorage(SPARE_PARTS_STORAGE_KEY, null);
+  if (!Array.isArray(stored) || stored.length === 0) {
+    return initialSpareParts;
+  }
+  const valid = stored
+    .filter((p) => p && typeof p === 'object' && typeof p.partId === 'string' && p.partName)
+    .map((p) => {
+      const min = Math.max(0, Number(p.minStockLevel ?? 0));
+      const reorder = Math.max(min, Number(p.reorderLevel ?? min));
+      const max = Math.max(reorder, Number(p.maxStockLevel ?? Math.max(reorder, Number(p.availableStock ?? 0))));
+      const subCategory = p.subCategory || p.partCategory || PART_CATEGORIES[0];
+      const mainCategory = MAIN_CATEGORIES.includes(p.mainCategory)
+        ? p.mainCategory
+        : getDefaultMainCategory(subCategory);
+      return {
+        ...p,
+        mainCategory,
+        subCategory,
+        partCategory: subCategory,
+        availableStock: Math.max(0, Number(p.availableStock ?? 0)),
+        minStockLevel: min,
+        reorderLevel: reorder,
+        maxStockLevel: max,
+      };
+    });
+  return valid.length > 0 ? valid : initialSpareParts;
+};
+
+const loadInitialTransactions = () => {
+  const stored = loadFromStorage(STOCK_TXNS_STORAGE_KEY, null);
+  if (!Array.isArray(stored)) {
+    return initialStockTransactions;
+  }
+  return stored.filter((t) => t && typeof t === 'object' && t.transactionId);
+};
+
+const loadInitialReorderAlerts = () => {
+  const stored = loadFromStorage(REORDER_ALERTS_STORAGE_KEY, null);
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
+    return {};
+  }
+  return stored;
+};
 
 const SparePartsInventory = () => {
   const { activeRole, user, hasPermission } = useAuth();
-  const [spareParts, setSpareParts] = useState(initialSpareParts);
-  const [transactions, setTransactions] = useState(initialStockTransactions);
+  const [spareParts, setSpareParts] = useState(loadInitialSpareParts);
+  const [transactions, setTransactions] = useState(loadInitialTransactions);
+  const [reorderAlertState, setReorderAlertState] = useState(loadInitialReorderAlerts);
+  const [isManualAlertOpen, setIsManualAlertOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(getCurrentTimestampMs);
+
+  useEffect(() => {
+    saveToStorage(SPARE_PARTS_STORAGE_KEY, spareParts);
+  }, [spareParts]);
+
+  useEffect(() => {
+    saveToStorage(STOCK_TXNS_STORAGE_KEY, transactions);
+  }, [transactions]);
+
+  useEffect(() => {
+    saveToStorage(REORDER_ALERTS_STORAGE_KEY, reorderAlertState);
+  }, [reorderAlertState]);
 
   // Active tab: 'parts' (Spare Parts List) | 'history' (Stock History)
   const [activeTab, setActiveTab] = useState('parts');
 
   // Spare parts filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('All Categories');
+  const [mainCategoryFilter, setMainCategoryFilter] = useState('All Main Categories');
+  const [subCategoryFilter, setSubCategoryFilter] = useState('All Sub-categories');
   const [statusFilter, setStatusFilter] = useState('All Status');
 
   // Transaction history filters
@@ -62,10 +141,13 @@ const SparePartsInventory = () => {
   const [partForm, setPartForm] = useState({
     partId: '',
     partName: '',
-    partCategory: PART_CATEGORIES[0],
+    mainCategory: MAIN_CATEGORIES[0],
+    subCategory: PART_CATEGORIES[0],
     partNumber: '',
     availableStock: 10,
     minStockLevel: 5,
+    reorderLevel: 8,
+    maxStockLevel: 20,
     unit: 'pcs',
     storageLocation: 'Rack A-01',
     supplier: '',
@@ -102,17 +184,134 @@ const SparePartsInventory = () => {
     hasPermission('inventory.add_spare_parts') &&
     hasPermission('inventory.update_stock');
   const canStockOut = hasPermission('inventory.update_stock');
+  const canReceiveReorderAlerts =
+    (activeRole === 'Admin' || activeRole === 'Engineer') &&
+    (canAddPart || canEditPart || canStockOut);
 
   // Derive status for every spare part
   const partsWithStatus = spareParts.map((part) => ({
     ...part,
-    stockStatus: getStockStatus(part.availableStock, part.minStockLevel),
+    stockStatus: getStockStatus(
+      part.availableStock,
+      part.minStockLevel,
+      part.reorderLevel
+    ),
   }));
 
-  // Alert items (Low Stock / Out of Stock)
+  // Alert items (Out of Stock / Critical Stock / Reorder Required)
   const alertParts = partsWithStatus.filter(
-    (p) => p.stockStatus === 'Low Stock' || p.stockStatus === 'Out of Stock'
+    (p) =>
+      p.stockStatus === 'Out of Stock' ||
+      p.stockStatus === 'Critical Stock' ||
+      p.stockStatus === 'Reorder Required'
   );
+
+  // Determine parts that should trigger the automatic Reorder Alert popup
+  const pendingAutoAlertParts = canReceiveReorderAlerts
+    ? alertParts.filter((part) => {
+        const entry = reorderAlertState[part.partId];
+        const currentRank = SEVERITY_RANK[part.stockStatus] || 0;
+        if (!entry) return true;
+        if (entry.acknowledged) {
+          const ackRank = SEVERITY_RANK[entry.acknowledgedSeverity] || 0;
+          return currentRank > ackRank;
+        }
+        if (entry.remindUntil && nowMs < entry.remindUntil) {
+          const lastRank = SEVERITY_RANK[entry.lastSeverity] || 0;
+          return currentRank > lastRank;
+        }
+        return true;
+      })
+    : [];
+
+  const isReorderAlertModalOpen =
+    canReceiveReorderAlerts &&
+    (pendingAutoAlertParts.length > 0 || (isManualAlertOpen && alertParts.length > 0));
+
+  const modalAlertParts =
+    pendingAutoAlertParts.length > 0 ? pendingAutoAlertParts : alertParts;
+
+  // Reconcile persisted reorder alert state when a part's stock or thresholds change
+  const reconcileReorderAlertForPart = (part) => {
+    const nextStatus = getStockStatus(
+      part.availableStock,
+      part.minStockLevel,
+      part.reorderLevel
+    );
+    const nextRank = SEVERITY_RANK[nextStatus] || 0;
+    setNowMs(getCurrentTimestampMs());
+    setReorderAlertState((prev) => {
+      const existing = prev[part.partId];
+      // Clear active alert if stock increased above Reorder Level
+      if (nextRank === 0) {
+        if (!existing) return prev;
+        const next = { ...prev };
+        delete next[part.partId];
+        return next;
+      }
+      // If severity escalated (e.g., Reorder Required -> Critical Stock / Out of Stock), re-trigger alert
+      const prevRank = SEVERITY_RANK[existing?.lastSeverity] || 0;
+      if (existing && nextRank > prevRank) {
+        const next = { ...prev };
+        delete next[part.partId];
+        return next;
+      }
+      return prev;
+    });
+  };
+
+  // Acknowledge one or all shown reorder alerts (never modifies stock or creates transactions)
+  const handleAcknowledgeAlerts = (partsToAck) => {
+    if (!canReceiveReorderAlerts || !partsToAck || partsToAck.length === 0) return;
+    setNowMs(getCurrentTimestampMs());
+    setReorderAlertState((prev) => {
+      const next = { ...prev };
+      partsToAck.forEach((part) => {
+        next[part.partId] = {
+          acknowledged: true,
+          acknowledgedSeverity: part.stockStatus,
+          remindUntil: null,
+          lastSeverity: part.stockStatus,
+        };
+      });
+      return next;
+    });
+    if (partsToAck.length >= modalAlertParts.length) {
+      setIsManualAlertOpen(false);
+    }
+  };
+
+  // Remind Later (temporarily snoozes alert without permanently dismissing it)
+  const handleRemindLaterAlerts = (partsToSnooze) => {
+    if (!canReceiveReorderAlerts) return;
+    const currentMs = getCurrentTimestampMs();
+    const remindUntil = currentMs + REMIND_LATER_MS;
+    setNowMs(currentMs);
+    if (partsToSnooze && partsToSnooze.length > 0) {
+      setReorderAlertState((prev) => {
+        const next = { ...prev };
+        partsToSnooze.forEach((part) => {
+          const existing = prev[part.partId];
+          // Preserve existing acknowledgement if already acknowledged at same/higher severity
+          if (
+            existing?.acknowledged &&
+            (SEVERITY_RANK[existing.acknowledgedSeverity] || 0) >=
+              (SEVERITY_RANK[part.stockStatus] || 0)
+          ) {
+            return;
+          }
+          next[part.partId] = {
+            acknowledged: false,
+            acknowledgedSeverity: null,
+            remindUntil,
+            lastSeverity: part.stockStatus,
+          };
+        });
+        return next;
+      });
+    }
+    setIsManualAlertOpen(false);
+  };
 
   // Filtered spare parts
   const filteredParts = partsWithStatus.filter((part) => {
@@ -124,15 +323,21 @@ const SparePartsInventory = () => {
       part.partNumber.toLowerCase().includes(q) ||
       part.storageLocation.toLowerCase().includes(q) ||
       part.supplier.toLowerCase().includes(q);
-    const matchesCategory =
-      categoryFilter === 'All Categories' || part.partCategory === categoryFilter;
+    const matchesMainCategory =
+      mainCategoryFilter === 'All Main Categories' ||
+      part.mainCategory === mainCategoryFilter;
+    const matchesSubCategory =
+      subCategoryFilter === 'All Sub-categories' ||
+      (part.subCategory || part.partCategory) === subCategoryFilter;
     const matchesStatus =
       statusFilter === 'All Status' ||
-      (statusFilter === 'Low & Out of Stock'
-        ? part.stockStatus === 'Low Stock' || part.stockStatus === 'Out of Stock'
+      (statusFilter === 'Attention Required'
+        ? part.stockStatus === 'Out of Stock' ||
+          part.stockStatus === 'Critical Stock' ||
+          part.stockStatus === 'Reorder Required'
         : part.stockStatus === statusFilter);
 
-    return matchesSearch && matchesCategory && matchesStatus;
+    return matchesSearch && matchesMainCategory && matchesSubCategory && matchesStatus;
   });
 
   // Role-scoped & filtered transactions
@@ -159,7 +364,7 @@ const SparePartsInventory = () => {
   const partsPagination = usePagination(
     filteredParts,
     10,
-    `${activeRole}|${searchQuery}|${categoryFilter}|${statusFilter}`
+    `${activeRole}|${searchQuery}|${mainCategoryFilter}|${subCategoryFilter}|${statusFilter}`
   );
 
   const txnPagination = usePagination(
@@ -170,7 +375,8 @@ const SparePartsInventory = () => {
 
   const handleResetFilters = () => {
     setSearchQuery('');
-    setCategoryFilter('All Categories');
+    setMainCategoryFilter('All Main Categories');
+    setSubCategoryFilter('All Sub-categories');
     setStatusFilter('All Status');
   };
 
@@ -182,10 +388,13 @@ const SparePartsInventory = () => {
     setPartForm({
       partId: `SP-${101 + spareParts.length}`,
       partName: '',
-      partCategory: PART_CATEGORIES[0],
+      mainCategory: MAIN_CATEGORIES[0],
+      subCategory: PART_CATEGORIES[0],
       partNumber: '',
       availableStock: 10,
       minStockLevel: 5,
+      reorderLevel: 8,
+      maxStockLevel: 20,
       unit: 'pcs',
       storageLocation: 'Rack A-02',
       supplier: '',
@@ -198,13 +407,19 @@ const SparePartsInventory = () => {
     if (!canEditPart) return;
     setIsEditMode(true);
     setPartFormError('');
+    const resolvedSub = part.subCategory || part.partCategory || PART_CATEGORIES[0];
     setPartForm({
       partId: part.partId,
       partName: part.partName,
-      partCategory: part.partCategory,
+      mainCategory: MAIN_CATEGORIES.includes(part.mainCategory)
+        ? part.mainCategory
+        : getDefaultMainCategory(resolvedSub),
+      subCategory: resolvedSub,
       partNumber: part.partNumber,
       availableStock: part.availableStock,
       minStockLevel: part.minStockLevel,
+      reorderLevel: part.reorderLevel ?? part.minStockLevel,
+      maxStockLevel: part.maxStockLevel ?? Math.max(part.reorderLevel ?? part.minStockLevel, part.availableStock),
       unit: part.unit,
       storageLocation: part.storageLocation,
       supplier: part.supplier,
@@ -212,20 +427,77 @@ const SparePartsInventory = () => {
     setIsFormModalOpen(true);
   };
 
-  // Submit Add / Edit Part (with Duplicate Part ID validation)
+  // Submit Add / Edit Part (with Duplicate Part ID & Stock Threshold validation)
   const handlePartSubmit = (e) => {
     e.preventDefault();
     if (isEditMode && !canEditPart) return;
     if (!isEditMode && !canAddPart) return;
+
+    const availableStock = Number(partForm.availableStock);
+    const minStockLevel = Number(partForm.minStockLevel);
+    const reorderLevel = Number(partForm.reorderLevel);
+    const maxStockLevel = Number(partForm.maxStockLevel);
+
+    if (
+      partForm.availableStock === '' ||
+      Number.isNaN(availableStock) ||
+      availableStock < 0
+    ) {
+      setPartFormError('Available Stock must be 0 or greater.');
+      return;
+    }
+
+    if (
+      partForm.minStockLevel === '' ||
+      Number.isNaN(minStockLevel) ||
+      minStockLevel < 0
+    ) {
+      setPartFormError('Min Stock must be 0 or greater.');
+      return;
+    }
+
+    if (
+      partForm.reorderLevel === '' ||
+      Number.isNaN(reorderLevel) ||
+      reorderLevel < minStockLevel
+    ) {
+      setPartFormError('Reorder Level must be greater than or equal to Min Stock.');
+      return;
+    }
+
+    if (
+      partForm.maxStockLevel === '' ||
+      Number.isNaN(maxStockLevel) ||
+      maxStockLevel < reorderLevel
+    ) {
+      setPartFormError('Max Stock must be greater than or equal to Reorder Level.');
+      return;
+    }
+
+    if (!MAIN_CATEGORIES.includes(partForm.mainCategory)) {
+      setPartFormError('Please select a valid Main Category.');
+      return;
+    }
+
+    if (!partForm.subCategory) {
+      setPartFormError('Please select a Sub-category.');
+      return;
+    }
+
     const normalized = {
       ...partForm,
       partId: partForm.partId.trim(),
       partName: partForm.partName.trim(),
+      mainCategory: partForm.mainCategory,
+      subCategory: partForm.subCategory,
+      partCategory: partForm.subCategory,
       partNumber: partForm.partNumber.trim(),
       storageLocation: partForm.storageLocation.trim(),
       supplier: partForm.supplier.trim(),
-      availableStock: Math.max(0, Number(partForm.availableStock) || 0),
-      minStockLevel: Math.max(1, Number(partForm.minStockLevel) || 1),
+      availableStock,
+      minStockLevel,
+      reorderLevel,
+      maxStockLevel,
       lastUpdated: TODAY_DATE,
     };
 
@@ -269,6 +541,7 @@ const SparePartsInventory = () => {
       }
     }
 
+    reconcileReorderAlertForPart(normalized);
     setIsFormModalOpen(false);
   };
 
@@ -299,17 +572,15 @@ const SparePartsInventory = () => {
     const previousStock = targetPart.availableStock;
     const updatedStock = previousStock + qty;
 
+    const updatedPart = {
+      ...targetPart,
+      availableStock: updatedStock,
+      supplier: stockInForm.supplier.trim() || targetPart.supplier,
+      lastUpdated: stockInForm.receivedDate || TODAY_DATE,
+    };
+
     setSpareParts((prev) =>
-      prev.map((p) =>
-        p.partId === targetPart.partId
-          ? {
-              ...p,
-              availableStock: updatedStock,
-              supplier: stockInForm.supplier.trim() || p.supplier,
-              lastUpdated: stockInForm.receivedDate || TODAY_DATE,
-            }
-          : p
-      )
+      prev.map((p) => (p.partId === targetPart.partId ? updatedPart : p))
     );
 
     const newTxn = {
@@ -328,6 +599,7 @@ const SparePartsInventory = () => {
       remarks: stockInForm.remarks.trim() || 'Stock received into maintenance store.',
     };
     setTransactions((prev) => [newTxn, ...prev]);
+    reconcileReorderAlertForPart(updatedPart);
     setIsStockInOpen(false);
   };
 
@@ -387,16 +659,14 @@ const SparePartsInventory = () => {
     const previousStock = targetPart.availableStock;
     const updatedStock = previousStock - qty;
 
+    const updatedPart = {
+      ...targetPart,
+      availableStock: updatedStock,
+      lastUpdated: stockOutForm.issueDate || TODAY_DATE,
+    };
+
     setSpareParts((prev) =>
-      prev.map((p) =>
-        p.partId === targetPart.partId
-          ? {
-              ...p,
-              availableStock: updatedStock,
-              lastUpdated: stockOutForm.issueDate || TODAY_DATE,
-            }
-          : p
-      )
+      prev.map((p) => (p.partId === targetPart.partId ? updatedPart : p))
     );
 
     const issuedToParty = isTechnician
@@ -422,6 +692,7 @@ const SparePartsInventory = () => {
     };
 
     setTransactions((prev) => [newTxn, ...prev]);
+    reconcileReorderAlertForPart(updatedPart);
     setIsStockOutOpen(false);
     setStockOutStep('form');
   };
@@ -431,36 +702,48 @@ const SparePartsInventory = () => {
 
   return (
     <div className="space-y-5">
-      {/* Low Stock & Out of Stock Warning Banner */}
+      {/* Low Stock / Reorder / Critical / Out of Stock Warning Banner */}
           {alertParts.length > 0 && (
             <section className="bg-[#fff4e5] border border-[#fed7aa] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3">
                 <AlertTriangle className="w-5 h-5 text-[#ea580c] shrink-0 mt-0.5" />
                 <div>
                   <h4 className="text-xs sm:text-sm font-extrabold text-[#9a3412]">
-                    Low Stock Warning ({alertParts.length} Part
-                    {alertParts.length > 1 ? 's' : ''} At or Below Minimum Stock Level)
+                    Stock Alert ({alertParts.length} Part
+                    {alertParts.length > 1 ? 's' : ''} At or Below Reorder Level)
                   </h4>
                   <p className="text-xs text-[#c2410c] mt-1 leading-relaxed">
                     {alertParts
                       .map(
                         (p) =>
-                          `${p.partId} ${p.partName} (${p.availableStock}/${p.minStockLevel} ${p.unit} — ${p.stockStatus})`
+                          `${p.partId} ${p.partName} (${p.availableStock}/${p.reorderLevel} ${p.unit} — ${p.stockStatus})`
                       )
                       .join(' • ')}
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('parts');
-                  setStatusFilter('Low & Out of Stock');
-                }}
-                className="px-3.5 py-2 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold shrink-0 cursor-pointer self-start sm:self-center"
-              >
-                Show Low Stock Items
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+                {canReceiveReorderAlerts && (
+                  <button
+                    type="button"
+                    onClick={() => setIsManualAlertOpen(true)}
+                    className="px-3.5 py-2 rounded-xl bg-white border border-[#fed7aa] hover:bg-[#ffedd5] text-[#9a3412] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    <span>Reorder Alert</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('parts');
+                    setStatusFilter('Attention Required');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold cursor-pointer"
+                >
+                  Show Alert Items
+                </button>
+              </div>
             </section>
           )}
 
@@ -552,8 +835,8 @@ const SparePartsInventory = () => {
         <>
           {/* Search & Filters */}
           <section className="bg-white rounded-2xl border border-[#edf1f7] p-5 shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 flex-1">
+            <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 flex-1">
                 <div>
                   <label className="block text-[11px] font-bold text-[#64748b] uppercase tracking-wider mb-1.5">
                     Search Spare Part
@@ -568,14 +851,32 @@ const SparePartsInventory = () => {
 
                 <div>
                   <label className="block text-[11px] font-bold text-[#64748b] uppercase tracking-wider mb-1.5">
-                    Part Category
+                    Main Category
                   </label>
                   <select
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    value={mainCategoryFilter}
+                    onChange={(e) => setMainCategoryFilter(e.target.value)}
                     className="w-full h-10 px-3 bg-[#f3f6fb] border border-[#d6deeb] rounded-xl text-xs font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0] cursor-pointer"
                   >
-                    <option value="All Categories">All Categories</option>
+                    <option value="All Main Categories">All Main Categories</option>
+                    {MAIN_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[#64748b] uppercase tracking-wider mb-1.5">
+                    Sub-category
+                  </label>
+                  <select
+                    value={subCategoryFilter}
+                    onChange={(e) => setSubCategoryFilter(e.target.value)}
+                    className="w-full h-10 px-3 bg-[#f3f6fb] border border-[#d6deeb] rounded-xl text-xs font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0] cursor-pointer"
+                  >
+                    <option value="All Sub-categories">All Sub-categories</option>
                     {PART_CATEGORIES.map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
@@ -596,9 +897,10 @@ const SparePartsInventory = () => {
                     {[
                       'All Status',
                       'In Stock',
-                      'Low Stock',
+                      'Reorder Required',
+                      'Critical Stock',
                       'Out of Stock',
-                      'Low & Out of Stock',
+                      'Attention Required',
                     ].map((st) => (
                       <option key={st} value={st}>
                         {st}
@@ -619,7 +921,7 @@ const SparePartsInventory = () => {
             </div>
           </section>
 
-          {/* Simplified 8-Column Spare Parts List Table */}
+          {/* 10-Column Spare Parts List Table */}
           <section className="bg-white rounded-2xl border border-[#edf1f7] shadow-[0_2px_12px_rgba(15,23,42,0.03)] flex flex-col overflow-hidden">
             <div className="p-6 border-b border-[#f1f5f9] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -627,7 +929,7 @@ const SparePartsInventory = () => {
                   Spare Parts List
                 </h3>
                 <p className="text-xs font-medium text-[#64748b] mt-0.5">
-                  Current stock levels, reorder thresholds, and storage locations
+                  Current stock levels, thresholds, and storage locations
                 </p>
               </div>
               <span className="px-3 py-1 rounded-full bg-[#eef4ff] text-[#0b57d0] text-xs font-bold self-start sm:self-auto">
@@ -641,9 +943,12 @@ const SparePartsInventory = () => {
                   <tr className="bg-[#f8fafc] border-b border-[#f1f5f9] text-[11px] font-bold text-[#64748b] uppercase tracking-wider">
                     <th className="py-3.5 px-4">Part ID</th>
                     <th className="py-3.5 px-4">Part Name</th>
-                    <th className="py-3.5 px-4">Category</th>
+                    <th className="py-3.5 px-4">Main Category</th>
+                    <th className="py-3.5 px-4">Sub-category</th>
                     <th className="py-3.5 px-4">Available Stock</th>
                     <th className="py-3.5 px-4">Min Stock</th>
+                    <th className="py-3.5 px-4">Reorder Level</th>
+                    <th className="py-3.5 px-4">Max Stock</th>
                     <th className="py-3.5 px-4">Location</th>
                     <th className="py-3.5 px-4">Status</th>
                     <th className="py-3.5 px-4 text-right">Actions</th>
@@ -658,17 +963,22 @@ const SparePartsInventory = () => {
                       <td className="py-3.5 px-4 font-bold text-[#0b57d0] whitespace-nowrap">
                         {part.partId}
                       </td>
+                      <td className="py-3.5 px-4 font-semibold text-[#0f172a] whitespace-nowrap">
+                        {part.partName}
+                      </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span className="font-semibold text-[#0f172a] block">
-                          {part.partName}
-                        </span>
-                        <span className="font-mono text-[11px] text-[#64748b]">
-                          {part.partNumber}
+                        <span
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                            MAIN_CATEGORY_STYLES[part.mainCategory] ||
+                            MAIN_CATEGORY_STYLES['Non-Critical']
+                          }`}
+                        >
+                          {part.mainCategory}
                         </span>
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <span className="px-2.5 py-1 rounded-lg bg-[#f3f6fb] text-[#334155] text-xs font-bold">
-                          {part.partCategory}
+                          {part.subCategory || part.partCategory}
                         </span>
                       </td>
                       <td className="py-3.5 px-4 font-extrabold text-[#0f172a] whitespace-nowrap">
@@ -677,6 +987,12 @@ const SparePartsInventory = () => {
                       <td className="py-3.5 px-4 font-semibold text-[#64748b] whitespace-nowrap">
                         {part.minStockLevel} {part.unit}
                       </td>
+                      <td className="py-3.5 px-4 font-semibold text-[#475569] whitespace-nowrap">
+                        {part.reorderLevel} {part.unit}
+                      </td>
+                      <td className="py-3.5 px-4 font-semibold text-[#64748b] whitespace-nowrap">
+                        {part.maxStockLevel} {part.unit}
+                      </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#f3f6fb] text-[#334155] text-xs font-bold">
                           <MapPin className="w-3 h-3 text-[#0b57d0]" />
@@ -684,7 +1000,11 @@ const SparePartsInventory = () => {
                         </span>
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <StatusBadge status={part.stockStatus} showDot />
+                        <StatusBadge
+                          status={part.stockStatus}
+                          variant={STOCK_STATUS_VARIANTS[part.stockStatus] || 'blue'}
+                          showDot
+                        />
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1.5">
                         <button
@@ -705,32 +1025,12 @@ const SparePartsInventory = () => {
                             <span>Edit</span>
                           </button>
                         )}
-                        {canStockIn && (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenStockIn(part)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#e8f8ef] hover:bg-[#15803d] text-[#15803d] hover:text-white text-xs font-bold transition-all cursor-pointer"
-                          >
-                            <ArrowDownToLine className="w-3.5 h-3.5" />
-                            <span>Stock In</span>
-                          </button>
-                        )}
-                        {canStockOut && part.availableStock > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenStockOut(part)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#fff4e5] hover:bg-[#c2410c] text-[#c2410c] hover:text-white text-xs font-bold transition-all cursor-pointer"
-                          >
-                            <ArrowUpFromLine className="w-3.5 h-3.5" />
-                            <span>Stock Out</span>
-                          </button>
-                        )}
                       </td>
                     </tr>
                   ))}
                   {filteredParts.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="py-10 text-center text-sm text-[#64748b]">
+                      <td colSpan={11} className="py-10 text-center text-sm text-[#64748b]">
                         No spare parts match your current search or filters.
                       </td>
                     </tr>
@@ -939,14 +1239,36 @@ const SparePartsInventory = () => {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block font-bold text-[#334155] mb-1.5">Part Category *</label>
+              <label className="block font-bold text-[#334155] mb-1.5">
+                Main Category *
+              </label>
               <select
-                value={partForm.partCategory}
-                onChange={(e) =>
-                  setPartForm({ ...partForm, partCategory: e.target.value })
-                }
+                value={partForm.mainCategory}
+                onChange={(e) => {
+                  setPartForm({ ...partForm, mainCategory: e.target.value });
+                  setPartFormError('');
+                }}
+                className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0] cursor-pointer"
+              >
+                {MAIN_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold text-[#334155] mb-1.5">
+                Sub-category *
+              </label>
+              <select
+                value={partForm.subCategory}
+                onChange={(e) => {
+                  setPartForm({ ...partForm, subCategory: e.target.value });
+                  setPartFormError('');
+                }}
                 className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0] cursor-pointer"
               >
                 {PART_CATEGORIES.map((cat) => (
@@ -983,9 +1305,10 @@ const SparePartsInventory = () => {
                 required
                 disabled={isEditMode}
                 value={partForm.availableStock}
-                onChange={(e) =>
-                  setPartForm({ ...partForm, availableStock: e.target.value })
-                }
+                onChange={(e) => {
+                  setPartForm({ ...partForm, availableStock: e.target.value });
+                  setPartFormError('');
+                }}
                 className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] disabled:opacity-60 focus:outline-none focus:border-[#0b57d0]"
               />
               {isEditMode && (
@@ -996,16 +1319,52 @@ const SparePartsInventory = () => {
             </div>
             <div>
               <label className="block font-bold text-[#334155] mb-1.5">
-                Minimum Stock Level *
+                Min Stock *
               </label>
               <input
                 type="number"
-                min="1"
+                min="0"
                 required
                 value={partForm.minStockLevel}
-                onChange={(e) =>
-                  setPartForm({ ...partForm, minStockLevel: e.target.value })
-                }
+                onChange={(e) => {
+                  setPartForm({ ...partForm, minStockLevel: e.target.value });
+                  setPartFormError('');
+                }}
+                className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block font-bold text-[#334155] mb-1.5">
+                Reorder Level *
+              </label>
+              <input
+                type="number"
+                min="0"
+                required
+                value={partForm.reorderLevel}
+                onChange={(e) => {
+                  setPartForm({ ...partForm, reorderLevel: e.target.value });
+                  setPartFormError('');
+                }}
+                className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-[#334155] mb-1.5">
+                Max Stock *
+              </label>
+              <input
+                type="number"
+                min="0"
+                required
+                value={partForm.maxStockLevel}
+                onChange={(e) => {
+                  setPartForm({ ...partForm, maxStockLevel: e.target.value });
+                  setPartFormError('');
+                }}
                 className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
               />
             </div>
@@ -1069,7 +1428,13 @@ const SparePartsInventory = () => {
               <span className="px-2.5 py-1 rounded-lg bg-[#eef4ff] text-[#0b57d0] text-xs font-extrabold">
                 {selectedPartDetails.partId}
               </span>
-              <StatusBadge status={selectedPartDetails.stockStatus} showDot />
+              <StatusBadge
+                status={selectedPartDetails.stockStatus}
+                variant={
+                  STOCK_STATUS_VARIANTS[selectedPartDetails.stockStatus] || 'blue'
+                }
+                showDot
+              />
             </div>
           )
         }
@@ -1085,9 +1450,15 @@ const SparePartsInventory = () => {
 
             <div className="grid grid-cols-2 gap-3 p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
               <div>
-                <p className="text-[#64748b]">Part Category</p>
+                <p className="text-[#64748b]">Main Category</p>
                 <p className="font-bold text-[#0f172a] mt-0.5">
-                  {selectedPartDetails.partCategory}
+                  {selectedPartDetails.mainCategory}
+                </p>
+              </div>
+              <div>
+                <p className="text-[#64748b]">Sub-category</p>
+                <p className="font-bold text-[#0f172a] mt-0.5">
+                  {selectedPartDetails.subCategory || selectedPartDetails.partCategory}
                 </p>
               </div>
               <div>
@@ -1103,9 +1474,21 @@ const SparePartsInventory = () => {
                 </p>
               </div>
               <div>
-                <p className="text-[#64748b]">Minimum Stock Level</p>
+                <p className="text-[#64748b]">Min Stock</p>
                 <p className="text-sm font-extrabold text-[#475569] mt-0.5">
                   {selectedPartDetails.minStockLevel} {selectedPartDetails.unit}
+                </p>
+              </div>
+              <div>
+                <p className="text-[#64748b]">Reorder Level</p>
+                <p className="text-sm font-extrabold text-[#475569] mt-0.5">
+                  {selectedPartDetails.reorderLevel} {selectedPartDetails.unit}
+                </p>
+              </div>
+              <div>
+                <p className="text-[#64748b]">Max Stock</p>
+                <p className="text-sm font-extrabold text-[#475569] mt-0.5">
+                  {selectedPartDetails.maxStockLevel} {selectedPartDetails.unit}
                 </p>
               </div>
               <div>
@@ -1572,6 +1955,150 @@ const SparePartsInventory = () => {
             </div>
           )
         )}
+      </Modal>
+
+      {/* Modal 5: Automatic Combined Reorder Alert Popup (Admin & Authorized Engineers only) */}
+      <Modal
+        isOpen={isReorderAlertModalOpen}
+        onClose={() => handleRemindLaterAlerts(modalAlertParts)}
+        maxWidth="max-w-2xl"
+        scrollable
+        title={`Reorder Alert (${modalAlertParts.length} Part${
+          modalAlertParts.length > 1 ? 's' : ''
+        } Require Attention)`}
+        subtitle="Spare parts at or below Reorder Level — review suggested order quantities"
+      >
+        <div className="p-6 overflow-y-auto space-y-4 text-xs">
+          <div className="space-y-3">
+            {modalAlertParts.map((part) => {
+              const suggestedQty = Math.max(
+                0,
+                Number(part.maxStockLevel) - Number(part.availableStock)
+              );
+              const isCriticalOrOut =
+                part.stockStatus === 'Critical Stock' ||
+                part.stockStatus === 'Out of Stock';
+              const entry = reorderAlertState[part.partId];
+              const isAlreadyAck =
+                Boolean(entry?.acknowledged) &&
+                (SEVERITY_RANK[entry.acknowledgedSeverity] || 0) >=
+                  (SEVERITY_RANK[part.stockStatus] || 0);
+
+              return (
+                <div
+                  key={part.partId}
+                  className={`p-4 rounded-xl border space-y-3 ${
+                    isCriticalOrOut
+                      ? 'bg-[#feeceb]/50 border-[#fca5a5]'
+                      : 'bg-[#fff4e5]/60 border-[#fed7aa]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-lg bg-white border border-[#edf1f7] text-[#0b57d0] font-extrabold">
+                        {part.partId}
+                      </span>
+                      <span className="font-extrabold text-[#0f172a] text-sm">
+                        {part.partName}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <StatusBadge
+                        status={part.stockStatus}
+                        variant={STOCK_STATUS_VARIANTS[part.stockStatus] || 'orange'}
+                        showDot
+                      />
+                      {isAlreadyAck && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#e8f8ef] text-[#15803d] text-[10.5px] font-bold">
+                          Acknowledged
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    <div className="p-2.5 rounded-lg bg-white border border-[#edf1f7]">
+                      <p className="text-[10.5px] text-[#64748b]">Available</p>
+                      <p
+                        className={`font-extrabold mt-0.5 ${
+                          isCriticalOrOut ? 'text-[#b91c1c]' : 'text-[#c2410c]'
+                        }`}
+                      >
+                        {part.availableStock} {part.unit}
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white border border-[#edf1f7]">
+                      <p className="text-[10.5px] text-[#64748b]">Min Stock</p>
+                      <p className="font-bold text-[#0f172a] mt-0.5">
+                        {part.minStockLevel} {part.unit}
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white border border-[#edf1f7]">
+                      <p className="text-[10.5px] text-[#64748b]">Reorder Level</p>
+                      <p className="font-bold text-[#0f172a] mt-0.5">
+                        {part.reorderLevel} {part.unit}
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white border border-[#edf1f7]">
+                      <p className="text-[10.5px] text-[#64748b]">Max Stock</p>
+                      <p className="font-bold text-[#0f172a] mt-0.5">
+                        {part.maxStockLevel} {part.unit}
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-[#eef4ff] border border-[#bfdbfe] col-span-2 sm:col-span-1">
+                      <p className="text-[10.5px] text-[#0b57d0] font-semibold">
+                        Suggested Order
+                      </p>
+                      <p className="font-extrabold text-[#0b57d0] mt-0.5">
+                        {suggestedQty} {part.unit}
+                      </p>
+                    </div>
+                  </div>
+
+                  {modalAlertParts.length > 1 && !isAlreadyAck && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => handleAcknowledgeAlerts([part])}
+                        className="px-3 py-1 rounded-lg bg-white border border-[#d6deeb] hover:border-[#0b57d0] text-[#334155] hover:text-[#0b57d0] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>Acknowledge</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="pt-3 border-t border-[#f1f5f9] flex flex-wrap items-center justify-between gap-2.5">
+            <p className="text-[11px] text-[#64748b]">
+              Acknowledging records your review without changing stock levels.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleRemindLaterAlerts(modalAlertParts)}
+                className="px-4 py-2 rounded-xl border border-[#d6deeb] font-bold text-[#475569] hover:bg-[#f8fafc] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>Remind Later</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAcknowledgeAlerts(modalAlertParts)}
+                className="px-5 py-2 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white font-bold shadow-[0_6px_16px_rgba(11,87,208,0.22)] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>
+                  {modalAlertParts.length > 1 ? 'Acknowledge All' : 'Acknowledge'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
       </Modal>
     </div>
   );

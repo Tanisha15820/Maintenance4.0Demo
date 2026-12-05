@@ -118,11 +118,17 @@ const initialFormState = {
 const PMCalendar = () => {
   const navigate = useNavigate();
   const { pmTasks, addPmTask, updatePmTask } = useMaintenance();
-  const { activeRole } = useAuth();
+  const { activeRole, user } = useAuth();
 
-  const [selectedTechnician, setSelectedTechnician] = useState(() =>
-    readSessionValue(CALENDAR_TECH_STORAGE_KEY, 'Suresh Nair')
-  );
+  const [selectedTechnician, setSelectedTechnician] = useState(() => {
+    if (
+      user?.name &&
+      pmTasks.some((task) => task.assignedTechnician === user.name)
+    ) {
+      return user.name;
+    }
+    return readSessionValue(CALENDAR_TECH_STORAGE_KEY, 'Suresh Nair');
+  });
 
   const isAdmin = activeRole === 'Admin';
   const isEngineer = activeRole === 'Engineer';
@@ -133,7 +139,6 @@ const PMCalendar = () => {
   const [currentMonth, setCurrentMonth] = useState(10); // 10 = November
 
   // Filters
-  const [lineFilter, setLineFilter] = useState('All Lines');
   const [machineFilter, setMachineFilter] = useState('All Machines');
   const [engineerFilter, setEngineerFilter] = useState('All Engineers');
   const [frequencyFilter, setFrequencyFilter] = useState('All Frequencies');
@@ -171,7 +176,6 @@ const PMCalendar = () => {
 
   // Filter PM Tasks
   const filteredTasks = roleScopedTasks.filter((task) => {
-    const matchesLine = lineFilter === 'All Lines' || task.line === lineFilter;
     const matchesMachine =
       machineFilter === 'All Machines' || task.machineId === machineFilter;
     const matchesEngineer =
@@ -184,7 +188,6 @@ const PMCalendar = () => {
       statusFilter === 'All Status' || task.status === statusFilter;
 
     return (
-      matchesLine &&
       matchesMachine &&
       matchesEngineer &&
       matchesFreq &&
@@ -220,7 +223,6 @@ const PMCalendar = () => {
   };
 
   const handleResetFilters = () => {
-    setLineFilter('All Lines');
     setMachineFilter('All Machines');
     setEngineerFilter('All Engineers');
     setFrequencyFilter('All Frequencies');
@@ -248,11 +250,11 @@ const PMCalendar = () => {
   };
 
   // Clicking a PM chip:
-  // - Technician -> directly opens digital PM Checklist
+  // - Technician -> directly opens existing Machine Management PM Checksheet for this PM record
   // - Admin / Engineer -> opens PM Details modal (Admin read-only, Engineer can manage)
   const handleChipClick = (task) => {
     if (isTechnician) {
-      navigate(`/pm/checklist?pmId=${encodeURIComponent(task.pmId)}`);
+      navigate(`/machines/pm-checksheet?pmId=${encodeURIComponent(task.pmId)}`);
       return;
     }
 
@@ -287,7 +289,7 @@ const PMCalendar = () => {
       frequency: formData.frequency,
       scheduledDate: formData.scheduledDate,
       scheduledTime: formData.scheduledTime,
-      engineer: formData.engineer,
+      engineer: user?.name || formData.engineer,
       assignedTechnician: formData.assignedTechnician,
       status: 'Scheduled',
       notes: formData.notes.trim(),
@@ -340,14 +342,6 @@ const PMCalendar = () => {
                 </span>
               )}
             </div>
-            <p className="text-xs text-[#64748b] mt-0.5">
-              {isAdmin &&
-                'Read-only view: Viewing all scheduled PMs across all machines and Technicians. Schedule creation and editing are disabled.'}
-              {isEngineer &&
-                'Engineer view: View all scheduled PMs, create new PM schedules, assign Technicians, and manage existing schedules.'}
-              {isTechnician &&
-                `Technician view: Showing only PMs assigned to ${selectedTechnician}. Click an assigned PM chip to open its digital PM Checklist.`}
-            </p>
           </div>
         </div>
 
@@ -377,32 +371,9 @@ const PMCalendar = () => {
       <section className="bg-white rounded-2xl border border-[#edf1f7] p-5 shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
         <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
           <div
-            className={`grid grid-cols-1 sm:grid-cols-2 ${isTechnician ? 'lg:grid-cols-4' : 'lg:grid-cols-5'
+            className={`grid grid-cols-1 sm:grid-cols-2 ${isTechnician ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
               } gap-3.5 flex-1`}
           >
-            <div>
-              <label className="block text-[11px] font-bold text-[#64748b] uppercase tracking-wider mb-1.5">
-                Production Line
-              </label>
-              <select
-                value={lineFilter}
-                onChange={(e) => setLineFilter(e.target.value)}
-                className="w-full h-10 px-3 bg-[#f3f6fb] border border-[#d6deeb] rounded-xl text-xs font-bold text-[#0f172a] focus:outline-none focus:border-[#0b57d0] cursor-pointer"
-              >
-                {[
-                  'All Lines',
-                  'Line A - Automotive',
-                  'Line B - Interior Trim',
-                  'Line C - Bumper Line',
-                  'Line D - Precision Gear',
-                ].map((line) => (
-                  <option key={line} value={line}>
-                    {line}
-                  </option>
-                ))}
-              </select>
-            </div>
-
             <div>
               <label className="block text-[11px] font-bold text-[#64748b] uppercase tracking-wider mb-1.5">
                 Machine
@@ -865,12 +836,16 @@ const PMCalendar = () => {
                   onClick={() => {
                     const id = selectedTask.pmId;
                     setSelectedTaskId(null);
-                    navigate(`/pm/checklist?pmId=${encodeURIComponent(id)}`);
+                    navigate(`/machines/pm-checksheet?pmId=${encodeURIComponent(id)}`);
                   }}
                   className="px-4 py-2 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <ClipboardCheck className="w-3.5 h-3.5" />
-                  <span>View Checklist</span>
+                  <span>
+                    {isAdmin && selectedTask.status === 'Failed / Pending Admin Review'
+                      ? 'Review & Close Failure'
+                      : 'Open PM Checksheet'}
+                  </span>
                 </button>
 
                 <button

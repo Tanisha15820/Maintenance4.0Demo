@@ -200,8 +200,6 @@ const Dashboard = () => {
 
   return (
     <div className="space-y-5">
-
-
       {/* Monthly MTTR Trend & Monthly MTBF Trend Bar Charts */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         {/* Graph: Monthly MTTR Trend (6 cols) */}

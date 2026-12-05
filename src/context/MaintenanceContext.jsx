@@ -1,11 +1,42 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
   initialPmChecklists,
   createPmChecklistFromSchedule,
 } from '../features/maintenance/pmChecklistData';
 import { initialPmHistoryRecords } from '../features/maintenance/pmHistoryData';
+import { loadFromStorage, saveToStorage } from '../utils/storage';
+
+const PM_CHECKLISTS_STORAGE_KEY = 'sanko_gosei_pm_checklists_v1';
 
 const MaintenanceContext = createContext(null);
+
+const isValidChecklistRecord = (item) =>
+  Boolean(
+    item &&
+      typeof item === 'object' &&
+      typeof item.pmId === 'string' &&
+      item.pmId.trim() &&
+      typeof item.machineId === 'string' &&
+      Array.isArray(item.checklistItems)
+  );
+
+const loadInitialPmChecklists = () => {
+  const stored = loadFromStorage(PM_CHECKLISTS_STORAGE_KEY, null);
+  if (!Array.isArray(stored) || stored.length === 0) {
+    return initialPmChecklists;
+  }
+
+  const seen = new Set();
+  const valid = stored.filter((item) => {
+    if (!isValidChecklistRecord(item) || seen.has(item.pmId)) {
+      return false;
+    }
+    seen.add(item.pmId);
+    return true;
+  });
+
+  return valid.length > 0 ? valid : initialPmChecklists;
+};
 
 const formatNowTimestamp = () => {
   const now = new Date();
@@ -25,9 +56,10 @@ const toCalendarTasks = (checklists) =>
     line: c.line,
     frequency: c.frequency,
     scheduledDate: c.scheduledDate,
-    scheduledTime: c.pmSchedule.includes('•')
-      ? c.pmSchedule.split('•')[1].trim()
-      : '10:00',
+    scheduledTime:
+      typeof c.pmSchedule === 'string' && c.pmSchedule.includes('•')
+        ? c.pmSchedule.split('•')[1].trim()
+        : '10:00',
     engineer: c.assignedEngineer,
     assignedTechnician: c.assignedTechnician,
     status: c.status,
@@ -49,7 +81,7 @@ const toAdminFailureRecord = (checklist) => {
     checklistItems: checklist.checklistItems,
     failedItems,
     technicianRemarks: checklist.finalRemarks,
-    uploadedImages: checklist.supportingImages,
+    uploadedImages: checklist.supportingImages || [],
     submissionDate: checklist.submissionDate,
     status: checklist.status,
     adminRemarks: checklist.adminRemarks || '',
@@ -58,103 +90,116 @@ const toAdminFailureRecord = (checklist) => {
   };
 };
 
-// Pure in-memory React state for PM Calendar, PM Checklist, PM History, and Admin Failure Review queue (no localStorage)
+const toPmHistory = (checklists) => {
+  const checklistIds = new Set(checklists.map((c) => c.pmId));
+  const fromChecklists = checklists
+    .filter(
+      (c) =>
+        c.status === 'Completed' ||
+        c.status === 'Failed / Pending Admin Review' ||
+        c.status === 'Closed'
+    )
+    .map((c) => {
+      const hasFail = c.checklistItems.some((i) => i.result === 'Fail');
+      return {
+        pmId: c.pmId,
+        machineId: c.machineId,
+        machineName: c.machineName,
+        line: c.line,
+        pmType: c.frequency,
+        assignedTechnician: c.assignedTechnician,
+        submittedBy: c.submittedBy || c.assignedTechnician,
+        assignedEngineer: c.assignedEngineer,
+        scheduledDate: c.scheduledDate,
+        inspectionDate: c.inspectionDate,
+        submissionDate: c.submissionDate,
+        checklistResult: hasFail ? 'Fail' : 'Pass',
+        pmStatus: c.status,
+        technicianRemarks: c.finalRemarks,
+        adminRemarks: c.adminRemarks || '',
+        closedBy: c.closedBy || '',
+        closedAt: c.closedAt || '',
+        uploadedImages: (c.supportingImages || []).map((img) => ({
+          name: img.name,
+          uploadedAt: img.uploadedAt,
+          url: img.url || null,
+        })),
+        checklistItems: c.checklistItems,
+      };
+    });
+
+  const extraHistorical = initialPmHistoryRecords
+    .filter(
+      (rec) =>
+        !checklistIds.has(rec.pmId) &&
+        (rec.pmStatus === 'Approved' || rec.pmStatus === 'Closed')
+    )
+    .map((rec) => {
+      const hasFail = rec.checklistItems.some((i) => i.result === 'Fail');
+      return {
+        pmId: rec.pmId,
+        machineId: rec.machineId,
+        machineName: rec.machineName,
+        line: rec.line,
+        pmType: rec.pmType,
+        assignedTechnician: rec.assignedTechnician,
+        submittedBy: rec.assignedTechnician,
+        assignedEngineer: rec.assignedEngineer,
+        scheduledDate: rec.scheduledDate,
+        inspectionDate: rec.scheduledDate,
+        submissionDate: rec.submissionDate,
+        checklistResult: hasFail ? 'Fail' : 'Pass',
+        pmStatus: rec.pmStatus === 'Approved' ? 'Completed' : rec.pmStatus,
+        technicianRemarks: rec.technicianRemarks,
+        adminRemarks: rec.adminRemarks || '',
+        closedBy: rec.closedBy || '',
+        closedAt: rec.closedAt || '',
+        uploadedImages: rec.uploadedImages || [],
+        checklistItems: rec.checklistItems,
+      };
+    });
+
+  return [...fromChecklists, ...extraHistorical];
+};
+
+// Persisted single source of truth for PM checklists (pmTasks, pmHistory, and adminFailureQueue are derived)
 export const MaintenanceProvider = ({ children }) => {
-  const [pmChecklists, setPmChecklists] = useState(initialPmChecklists);
-  const [pmTasks, setPmTasks] = useState(() => toCalendarTasks(initialPmChecklists));
-  const [pmHistory, setPmHistory] = useState(() => {
-    const checklistIds = new Set(initialPmChecklists.map((c) => c.pmId));
-    const fromChecklists = initialPmChecklists
-      .filter(
-        (c) =>
-          c.status === 'Completed' ||
-          c.status === 'Failed / Pending Admin Review' ||
-          c.status === 'Closed'
-      )
-      .map((c) => {
-        const hasFail = c.checklistItems.some((i) => i.result === 'Fail');
-        return {
-          pmId: c.pmId,
-          machineId: c.machineId,
-          machineName: c.machineName,
-          line: c.line,
-          pmType: c.frequency,
-          assignedTechnician: c.assignedTechnician,
-          assignedEngineer: c.assignedEngineer,
-          scheduledDate: c.scheduledDate,
-          inspectionDate: c.inspectionDate,
-          submissionDate: c.submissionDate,
-          checklistResult: hasFail ? 'Fail' : 'Pass',
-          pmStatus: c.status,
-          technicianRemarks: c.finalRemarks,
-          adminRemarks: c.adminRemarks || '',
-          closedBy: c.closedBy || '',
-          closedAt: c.closedAt || '',
-          uploadedImages: c.supportingImages,
-          checklistItems: c.checklistItems,
-        };
-      });
+  const [pmChecklists, setPmChecklists] = useState(loadInitialPmChecklists);
 
-    const extraHistorical = initialPmHistoryRecords
-      .filter(
-        (rec) =>
-          !checklistIds.has(rec.pmId) &&
-          (rec.pmStatus === 'Approved' || rec.pmStatus === 'Closed')
-      )
-      .map((rec) => {
-        const hasFail = rec.checklistItems.some((i) => i.result === 'Fail');
-        return {
-          pmId: rec.pmId,
-          machineId: rec.machineId,
-          machineName: rec.machineName,
-          line: rec.line,
-          pmType: rec.pmType,
-          assignedTechnician: rec.assignedTechnician,
-          assignedEngineer: rec.assignedEngineer,
-          scheduledDate: rec.scheduledDate,
-          inspectionDate: rec.scheduledDate,
-          submissionDate: rec.submissionDate,
-          checklistResult: hasFail ? 'Fail' : 'Pass',
-          pmStatus: rec.pmStatus === 'Approved' ? 'Completed' : rec.pmStatus,
-          technicianRemarks: rec.technicianRemarks,
-          adminRemarks: rec.adminRemarks || '',
-          closedBy: rec.closedBy || '',
-          closedAt: rec.closedAt || '',
-          uploadedImages: rec.uploadedImages || [],
-          checklistItems: rec.checklistItems,
-        };
-      });
+  useEffect(() => {
+    saveToStorage(PM_CHECKLISTS_STORAGE_KEY, pmChecklists);
+  }, [pmChecklists]);
 
-    return [...fromChecklists, ...extraHistorical];
-  });
-  const [adminFailureQueue, setAdminFailureQueue] = useState(() =>
-    initialPmChecklists
-      .filter(
-        (c) =>
-          c.checklistItems.some((i) => i.result === 'Fail') &&
-          (c.status === 'Failed / Pending Admin Review' || c.status === 'Closed')
-      )
-      .map(toAdminFailureRecord)
+  const pmTasks = useMemo(() => toCalendarTasks(pmChecklists), [pmChecklists]);
+  const pmHistory = useMemo(() => toPmHistory(pmChecklists), [pmChecklists]);
+  const adminFailureQueue = useMemo(
+    () =>
+      pmChecklists
+        .filter(
+          (c) =>
+            c.checklistItems.some((i) => i.result === 'Fail') &&
+            (c.status === 'Failed / Pending Admin Review' || c.status === 'Closed')
+        )
+        .map(toAdminFailureRecord),
+    [pmChecklists]
   );
 
-  // Engineer schedules a new PM task from PM Calendar -> appears in assigned Technician's PM Checklist
+  // Engineer schedules a new PM task from PM Calendar -> appears in assigned Technician's PM Checksheet
   const addPmTask = (newTask) => {
     const normalizedTask = {
       ...newTask,
       status: 'Scheduled',
       assignedTechnician: newTask.assignedTechnician || 'Suresh Nair',
     };
-    setPmTasks((prev) => [normalizedTask, ...prev]);
-
     const newChecklist = createPmChecklistFromSchedule(normalizedTask);
-    setPmChecklists((prev) => [newChecklist, ...prev]);
+    setPmChecklists((prev) => [
+      newChecklist,
+      ...prev.filter((c) => c.pmId !== newChecklist.pmId),
+    ]);
   };
 
   // Engineer updates an existing PM schedule (date, time, frequency, assigned technician, notes)
   const updatePmTask = (pmId, updates) => {
-    setPmTasks((prev) =>
-      prev.map((t) => (t.pmId === pmId ? { ...t, ...updates } : t))
-    );
     setPmChecklists((prev) =>
       prev.map((c) =>
         c.pmId === pmId
@@ -174,90 +219,62 @@ export const MaintenanceProvider = ({ children }) => {
     );
   };
 
-  // Update checklist fields or Save as Draft (also syncs PM Calendar status)
+  // Update checklist fields or Save as Draft (pmTasks derives updated status automatically)
   const updatePmChecklist = (pmId, updater) => {
-    let nextStatus = null;
     setPmChecklists((prev) =>
-      prev.map((c) => {
-        if (c.pmId !== pmId) return c;
-        const updated = updater(c);
-        nextStatus = updated.status;
-        return updated;
-      })
+      prev.map((c) => (c.pmId === pmId ? updater(c) : c))
     );
-    if (nextStatus) {
-      setPmTasks((prev) =>
-        prev.map((t) => (t.pmId === pmId ? { ...t, status: nextStatus } : t))
-      );
-    }
   };
 
   // Technician submits checklist -> Automatic Pass / Fail workflow
-  const submitPmChecklist = (pmId) => {
+  const submitPmChecklist = (pmId, submittedBy, submissionOverride = null) => {
     const target = pmChecklists.find((c) => c.pmId === pmId);
     if (!target) return null;
+    if (!['Scheduled', 'In Progress', 'Draft'].includes(target.status)) {
+      return null;
+    }
 
     const nowTs = formatNowTimestamp();
-    const failedItems = target.checklistItems.filter((i) => i.result === 'Fail');
-    const hasFailures = failedItems.length > 0;
+    const effectiveChecklistItems =
+      Array.isArray(submissionOverride?.checklistItems) &&
+        submissionOverride.checklistItems.length > 0
+        ? submissionOverride.checklistItems
+        : target.checklistItems;
+    const effectiveFinalRemarks =
+      submissionOverride?.finalRemarks !== undefined
+        ? submissionOverride.finalRemarks
+        : target.finalRemarks;
+    const effectiveInspectionDate =
+      submissionOverride?.inspectionDate ||
+      target.inspectionDate ||
+      nowTs.slice(0, 10);
+    const effectiveSheetData =
+      submissionOverride?.pmSheetData || target.pmSheetData || null;
+
+    const failedItems = effectiveChecklistItems.filter((i) => i.result === 'Fail');
+    const hasFailures =
+      submissionOverride?.hasFailures !== undefined
+        ? Boolean(submissionOverride.hasFailures)
+        : failedItems.length > 0;
     const nextStatus = hasFailures ? 'Failed / Pending Admin Review' : 'Completed';
+    const submitterName = submittedBy || target.assignedTechnician;
 
     const updatedChecklist = {
       ...target,
+      checklistItems: effectiveChecklistItems,
+      finalRemarks: effectiveFinalRemarks,
+      pmSheetData: effectiveSheetData,
       status: nextStatus,
       submissionDate: nowTs,
-      inspectionDate: target.inspectionDate || nowTs.slice(0, 10),
+      submittedBy: submitterName,
+      inspectionDate: effectiveInspectionDate,
     };
 
-    // 1. Update checklist state (becomes read-only for Technician)
-    setPmChecklists((prev) =>
-      prev.map((c) => (c.pmId === pmId ? updatedChecklist : c))
-    );
-
-    // 2. Sync PM Calendar task status
-    setPmTasks((prev) =>
-      prev.map((t) => (t.pmId === pmId ? { ...t, status: nextStatus } : t))
-    );
-
-    // 3. Save to PM History (preserving original PM ID, no duplicates)
-    const historyEntry = {
-      pmId: updatedChecklist.pmId,
-      machineId: updatedChecklist.machineId,
-      machineName: updatedChecklist.machineName,
-      line: updatedChecklist.line,
-      pmType: updatedChecklist.frequency,
-      assignedTechnician: updatedChecklist.assignedTechnician,
-      assignedEngineer: updatedChecklist.assignedEngineer,
-      scheduledDate: updatedChecklist.scheduledDate,
-      inspectionDate: updatedChecklist.inspectionDate,
-      submissionDate: nowTs,
-      checklistResult: hasFailures ? 'Fail' : 'Pass',
-      pmStatus: nextStatus,
-      technicianRemarks: updatedChecklist.finalRemarks,
-      adminRemarks: '',
-      closedBy: '',
-      closedAt: '',
-      uploadedImages: updatedChecklist.supportingImages.map((img) => ({
-        name: img.name,
-        uploadedAt: img.uploadedAt,
-        url: img.url || null,
-      })),
-      checklistItems: updatedChecklist.checklistItems,
-    };
-
-    setPmHistory((prev) => [
-      historyEntry,
-      ...prev.filter((h) => h.pmId !== pmId),
+    // Single source of truth update (automatically syncs pmTasks, pmHistory, adminFailureQueue & localStorage)
+    setPmChecklists((prev) => [
+      updatedChecklist,
+      ...prev.filter((c) => c.pmId !== pmId),
     ]);
-
-    // 4. If any item failed, automatically route full record to Admin's PM Failure Review list
-    if (hasFailures) {
-      const failureRecord = toAdminFailureRecord(updatedChecklist);
-      setAdminFailureQueue((prev) => [
-        failureRecord,
-        ...prev.filter((f) => f.pmId !== pmId),
-      ]);
-    }
 
     return {
       status: nextStatus,
@@ -269,6 +286,11 @@ export const MaintenanceProvider = ({ children }) => {
 
   // Admin closure (separate from Technician submission)
   const closeFailedPmRecord = (pmId, adminRemarks, closedBy = 'Rajesh Kumar (Admin)') => {
+    const target = pmChecklists.find((c) => c.pmId === pmId);
+    if (!target || target.status !== 'Failed / Pending Admin Review') {
+      return false;
+    }
+
     const nowTs = formatNowTimestamp();
     const remarks =
       adminRemarks.trim() ||
@@ -277,35 +299,20 @@ export const MaintenanceProvider = ({ children }) => {
     setPmChecklists((prev) =>
       prev.map((c) =>
         c.pmId === pmId
-          ? { ...c, status: 'Closed', adminRemarks: remarks, closedBy, closedAt: nowTs }
+          ? {
+            ...c,
+            status: 'Closed',
+            adminRemarks: remarks,
+            closedBy,
+            closedAt: nowTs,
+            pmSheetData: c.pmSheetData
+              ? { ...c.pmSheetData, verifiedBy: closedBy }
+              : c.pmSheetData,
+          }
           : c
       )
     );
-    setPmTasks((prev) =>
-      prev.map((t) => (t.pmId === pmId ? { ...t, status: 'Closed' } : t))
-    );
-    setPmHistory((prev) =>
-      prev.map((h) =>
-        h.pmId === pmId
-          ? {
-              ...h,
-              pmStatus: 'Closed',
-              engineerApprovalStatus: 'Closed',
-              adminClosureStatus: 'Closed',
-              adminRemarks: remarks,
-              closedBy,
-              closedAt: nowTs,
-            }
-          : h
-      )
-    );
-    setAdminFailureQueue((prev) =>
-      prev.map((f) =>
-        f.pmId === pmId
-          ? { ...f, status: 'Closed', adminRemarks: remarks, closedBy, closedAt: nowTs }
-          : f
-      )
-    );
+    return true;
   };
 
   return (

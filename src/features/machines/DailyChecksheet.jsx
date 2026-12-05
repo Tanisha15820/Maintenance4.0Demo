@@ -1,29 +1,38 @@
 import { useState } from 'react';
-import { Printer, RotateCcw } from 'lucide-react';
+import { useSearchParams, useLocation, useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Printer,
+  RotateCcw,
+  Save,
+  Send,
+  CheckCircle2,
+  XCircle,
+  History,
+} from 'lucide-react';
 import loginLogo from '../../assets/images/login-logo.png';
+import { useMachines } from '../../context/MachineContext';
+import { useAuth } from '../../context/AuthContext';
+import StatusBadge from '../../components/common/StatusBadge';
 import {
   CHECKSHEET_META,
   DAILY_CHECKSHEET_ITEMS,
   CHECKSHEET_TRACKING_GROUPS,
   OBSERVATION_ROW_NUMBERS,
-  REVISION_HISTORY_ROWS,
   CHECKSHEET_DAYS,
 } from './checksheetData';
+import {
+  CHECKSHEET_STATUS_VARIANTS,
+  getMachineChecksheetPermissions,
+  createEmptyChecksheetDraft,
+  summarizeChecksheetMarks,
+} from './checksheetService';
+import {
+  FREQUENCY_BADGE_VARIANTS,
+  isSameTechnician,
+} from './inspectionScheduleService';
 
 const MARK_SEQUENCE = ['', 'OK', 'NG', 'NA'];
-
-const createInitialRevisions = () => [
-  ...REVISION_HISTORY_ROWS.map((r) => ({ ...r })),
-  { sNo: '', description: '', revisionNo: '', revisionDate: '' },
-];
-
-const createEmptySheet = () => ({
-  marks: {},
-  performedBy: {},
-  verifiedBy: {},
-  observations: {},
-  revisions: createInitialRevisions(),
-});
 
 const renderMarkSymbol = (mark) => {
   if (mark === 'OK') {
@@ -43,11 +52,209 @@ const renderMarkSymbol = (mark) => {
 };
 
 const DailyChecksheet = () => {
-  const [currentSheet, setCurrentSheet] = useState(createEmptySheet);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const {
+    machines,
+    machineChecksheets,
+    inspectionTasks,
+    saveChecksheetDraft,
+    submitMachineChecksheet,
+    engineerApproveChecksheet,
+    adminApproveChecksheet,
+  } = useMachines();
+  const { user, hasPermission } = useAuth();
+
+  const perms = getMachineChecksheetPermissions(hasPermission);
+
+  const recordIdParam = searchParams.get('recordId') || '';
+  const startNewParam = searchParams.get('new') === '1';
+  const taskIdParam = searchParams.get('taskId') || '';
+  const scheduleIdParam = searchParams.get('scheduleId') || '';
+  const frequencyParam = searchParams.get('frequency') || '';
+  const dueDateParam = searchParams.get('dueDate') || '';
+  const queryMachineId = searchParams.get('id') || location.state?.machine?.id || '';
+
+  const explicitRecord = recordIdParam
+    ? machineChecksheets.find((r) => r.recordId === recordIdParam) || null
+    : null;
+
+  const taskLinkedRecord =
+    !explicitRecord && taskIdParam
+      ? machineChecksheets.find((r) => r.taskId === taskIdParam) || null
+      : null;
+
+  const scheduledTask = taskIdParam
+    ? inspectionTasks.find((t) => t.taskId === taskIdParam) || null
+    : explicitRecord?.taskId
+      ? inspectionTasks.find((t) => t.taskId === explicitRecord.taskId) || null
+      : null;
+
+  const resolvedMachineId =
+    explicitRecord?.machineId ||
+    taskLinkedRecord?.machineId ||
+    scheduledTask?.machineId ||
+    queryMachineId;
+  const selectedMachine =
+    machines.find((m) => m.id === resolvedMachineId) ||
+    location.state?.machine ||
+    (explicitRecord
+      ? {
+        id: explicitRecord.machineId,
+        name: explicitRecord.machineName,
+        equipmentType: explicitRecord.equipmentType,
+        line: explicitRecord.line,
+      }
+      : machines[0] || null);
+
+  const machineId = selectedMachine?.id || '';
+
+  const activeMachineRecord =
+    !explicitRecord && !taskLinkedRecord && !taskIdParam && !startNewParam && machineId
+      ? machineChecksheets.find((r) => {
+        if (r.machineId !== machineId || r.status === 'Closed') return false;
+        if (r.status === 'Draft' && !perms.canFillAndSubmit) return false;
+        return true;
+      }) || null
+      : null;
+
+  const latestClosedMachineRecord =
+    !explicitRecord &&
+      !taskLinkedRecord &&
+      !taskIdParam &&
+      !activeMachineRecord &&
+      !startNewParam &&
+      !perms.canFillAndSubmit &&
+      machineId
+      ? machineChecksheets.find(
+        (r) => r.machineId === machineId && r.status === 'Closed'
+      ) || null
+      : null;
+
+  const persistedRecord =
+    explicitRecord ||
+    taskLinkedRecord ||
+    activeMachineRecord ||
+    latestClosedMachineRecord;
+
+  const activeScheduleMeta =
+    taskIdParam || scheduledTask || persistedRecord?.taskId
+      ? {
+        taskId: persistedRecord?.taskId || scheduledTask?.taskId || taskIdParam,
+        scheduleId:
+          persistedRecord?.scheduleId ||
+          scheduledTask?.scheduleId ||
+          scheduleIdParam,
+        frequency:
+          persistedRecord?.frequency ||
+          scheduledTask?.frequency ||
+          frequencyParam,
+        scheduledDueDate:
+          persistedRecord?.scheduledDueDate ||
+          scheduledTask?.scheduledDueDate ||
+          dueDateParam,
+        technicianName:
+          persistedRecord?.assignedTechnician ||
+          scheduledTask?.technicianName ||
+          '',
+        technicianCode:
+          persistedRecord?.assignedTechnicianCode ||
+          scheduledTask?.technicianCode ||
+          '',
+        technicianId:
+          persistedRecord?.assignedTechnicianId ||
+          scheduledTask?.technicianId ||
+          null,
+      }
+      : null;
+
+  const activeFrequency =
+    activeScheduleMeta?.frequency || persistedRecord?.frequency || frequencyParam || '';
+
+  const draftSlotKey =
+    persistedRecord?.recordId ||
+    (activeScheduleMeta?.taskId
+      ? `task-${activeScheduleMeta.taskId}`
+      : `new-${machineId || 'default'}`);
+  const [workingEdits, setWorkingEdits] = useState({});
+  const [remarksByRecord, setRemarksByRecord] = useState({});
+  const [feedbackBanner, setFeedbackBanner] = useState(null);
+  const [validationError, setValidationError] = useState('');
+
+  const baseSheet =
+    persistedRecord ||
+    createEmptyChecksheetDraft(selectedMachine, undefined, activeScheduleMeta);
+  const currentSheet = workingEdits[draftSlotKey]
+    ? {
+      ...baseSheet,
+      ...workingEdits[draftSlotKey],
+      machineId: selectedMachine?.id || baseSheet.machineId,
+      machineName: selectedMachine?.name || baseSheet.machineName,
+    }
+    : {
+      ...baseSheet,
+      machineId: selectedMachine?.id || baseSheet.machineId,
+      machineName: selectedMachine?.name || baseSheet.machineName,
+    };
+
+  const currentStatus = persistedRecord ? persistedRecord.status : 'Draft';
+  const isAssignedToCurrentTechnician =
+    !activeScheduleMeta?.technicianName && !activeScheduleMeta?.technicianCode
+      ? true
+      : isSameTechnician(
+        {
+          technicianName: activeScheduleMeta.technicianName,
+          technicianCode: activeScheduleMeta.technicianCode,
+        },
+        user
+      );
+  const isTechnicianEditable =
+    perms.canFillAndSubmit &&
+    currentStatus === 'Draft' &&
+    isAssignedToCurrentTechnician;
+  const canPerformEngineerReview =
+    perms.canEngineerReview && currentStatus === 'Submitted';
+  const canPerformAdminApproval =
+    perms.canAdminApprove && currentStatus === 'Engineer Approved';
+
+  const remarksKey = currentSheet.recordId || draftSlotKey;
+  const engineerRemarksInput =
+    remarksByRecord[remarksKey]?.engineerRemarks ?? currentSheet.engineerRemarks ?? '';
+  const adminRemarksInput =
+    remarksByRecord[remarksKey]?.adminRemarks ?? currentSheet.adminRemarks ?? '';
+
+  const setRoleRemark = (field, value) => {
+    setValidationError('');
+    setRemarksByRecord((prev) => ({
+      ...prev,
+      [remarksKey]: {
+        engineerRemarks: engineerRemarksInput,
+        adminRemarks: adminRemarksInput,
+        [field]: value,
+      },
+    }));
+  };
+
+  const updateWorkingSheet = (updater) => {
+    if (!isTechnicianEditable) return;
+    setValidationError('');
+    setFeedbackBanner(null);
+    setWorkingEdits((prev) => {
+      const latest = prev[draftSlotKey]
+        ? { ...baseSheet, ...prev[draftSlotKey] }
+        : { ...baseSheet };
+      return {
+        ...prev,
+        [draftSlotKey]: updater(latest),
+      };
+    });
+  };
 
   const handleToggleCell = (sNo, day) => {
+    if (!isTechnicianEditable) return;
     const cellKey = `${sNo}-${day}`;
-    setCurrentSheet((sheet) => {
+    updateWorkingSheet((sheet) => {
       const currentVal = sheet.marks[cellKey] || '';
       const nextIndex = (MARK_SEQUENCE.indexOf(currentVal) + 1) % MARK_SEQUENCE.length;
       return {
@@ -61,7 +268,7 @@ const DailyChecksheet = () => {
   };
 
   const handleInitialChange = (field, day, value) => {
-    setCurrentSheet((sheet) => ({
+    updateWorkingSheet((sheet) => ({
       ...sheet,
       [field]: {
         ...sheet[field],
@@ -72,7 +279,7 @@ const DailyChecksheet = () => {
 
   const handleObservationChange = (rowNum, colKey, value) => {
     const obsKey = `${rowNum}-${colKey}`;
-    setCurrentSheet((sheet) => ({
+    updateWorkingSheet((sheet) => ({
       ...sheet,
       observations: {
         ...sheet.observations,
@@ -82,7 +289,7 @@ const DailyChecksheet = () => {
   };
 
   const handleRevisionChange = (rowIndex, field, value) => {
-    setCurrentSheet((sheet) => ({
+    updateWorkingSheet((sheet) => ({
       ...sheet,
       revisions: sheet.revisions.map((rev, idx) =>
         idx === rowIndex ? { ...rev, [field]: value } : rev
@@ -90,33 +297,301 @@ const DailyChecksheet = () => {
     }));
   };
 
-  const handleResetSheet = () => {
-    setCurrentSheet(createEmptySheet());
+  const buildSheetSearchParams = (nextRecordId) => {
+    const nextParams = { id: machineId };
+    if (nextRecordId) nextParams.recordId = nextRecordId;
+    if (activeScheduleMeta?.taskId) nextParams.taskId = activeScheduleMeta.taskId;
+    if (activeScheduleMeta?.scheduleId) {
+      nextParams.scheduleId = activeScheduleMeta.scheduleId;
+    }
+    if (activeFrequency) nextParams.frequency = activeFrequency;
+    if (activeScheduleMeta?.scheduledDueDate) {
+      nextParams.dueDate = activeScheduleMeta.scheduledDueDate;
+    }
+    return nextParams;
   };
+
+  const handleResetSheet = () => {
+    if (!isTechnicianEditable) return;
+    const fresh = createEmptyChecksheetDraft(
+      selectedMachine,
+      currentSheet.inspectionDate,
+      activeScheduleMeta
+    );
+    setWorkingEdits((prev) => ({
+      ...prev,
+      [draftSlotKey]: {
+        ...fresh,
+        recordId: persistedRecord?.recordId || null,
+        status: 'Draft',
+      },
+    }));
+    setValidationError('');
+    setFeedbackBanner(null);
+  };
+
+  const handleSaveDraft = () => {
+    if (!isTechnicianEditable) return;
+    const saved = saveChecksheetDraft(currentSheet, user);
+    setWorkingEdits((prev) => {
+      const next = { ...prev };
+      delete next[draftSlotKey];
+      return next;
+    });
+    if (saved?.recordId && saved.recordId !== recordIdParam) {
+      setSearchParams(buildSheetSearchParams(saved.recordId));
+    }
+    setFeedbackBanner(`Draft saved (${saved?.recordId || 'Draft'}).`);
+  };
+
+  const handleSubmitChecksheet = () => {
+    if (!isTechnicianEditable) return;
+    const markSummary = summarizeChecksheetMarks(currentSheet.marks);
+    if (markSummary.totalMarked === 0) {
+      setValidationError(
+        'Please mark at least one checkpoint in the checksheet grid before submitting.'
+      );
+      return;
+    }
+
+    const submitted = submitMachineChecksheet(currentSheet, user);
+    setWorkingEdits((prev) => {
+      const next = { ...prev };
+      delete next[draftSlotKey];
+      return next;
+    });
+    if (submitted?.recordId) {
+      setSearchParams(buildSheetSearchParams(submitted.recordId));
+    }
+    setValidationError('');
+    setFeedbackBanner(`Checksheet ${submitted?.recordId || ''} submitted for Engineer review.`);
+  };
+
+  const handleEngineerApprove = () => {
+    if (!canPerformEngineerReview || !currentSheet.recordId) return;
+    engineerApproveChecksheet(currentSheet.recordId, engineerRemarksInput, user);
+    setValidationError('');
+    setFeedbackBanner(
+      `Checksheet ${currentSheet.recordId} approved by Engineer and sent for Admin final approval.`
+    );
+  };
+
+  const handleAdminApproveClose = () => {
+    if (!canPerformAdminApproval || !currentSheet.recordId) return;
+    adminApproveChecksheet(currentSheet.recordId, adminRemarksInput, user);
+    setValidationError('');
+    setFeedbackBanner(`Checksheet ${currentSheet.recordId} approved and closed.`);
+  };
+
+  const machineHeaderText = currentSheet.machineName
+    ? currentSheet.machineId
+      ? `${currentSheet.machineName} (${currentSheet.machineId})`
+      : currentSheet.machineName
+    : CHECKSHEET_META.machineType;
 
   return (
     <div className="space-y-4">
-      {/* Compact Action Controls */}
-      <div className="flex items-center justify-end gap-2 print:hidden">
-        <button
-          type="button"
-          onClick={handleResetSheet}
-          className="h-9 px-3.5 rounded-xl bg-white border border-[#d6deeb] hover:bg-[#f3f6fb] text-[#334155] hover:text-[#0b57d0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Clear Sheet</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="h-9 px-3.5 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-[0_4px_12px_rgba(11,87,208,0.22)] transition-all cursor-pointer"
-        >
-          <Printer className="w-3.5 h-3.5" />
-          <span>Print Checksheet</span>
-        </button>
+      {/* Compact Action Controls (Non-print) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('/machines')}
+            className="h-9 px-3 rounded-xl bg-white border border-[#d6deeb] hover:bg-[#f3f6fb] text-[#334155] hover:text-[#0b57d0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back</span>
+          </button>
+
+          {currentSheet.machineId && (
+            <span className="px-2.5 py-1 rounded-lg bg-[#eef4ff] text-[#0b57d0] text-xs font-extrabold">
+              {currentSheet.machineId} — {currentSheet.machineName}
+            </span>
+          )}
+
+          {activeFrequency && (
+            <StatusBadge
+              status={`${activeFrequency} Inspection`}
+              variant={FREQUENCY_BADGE_VARIANTS[activeFrequency] || 'blue'}
+              className="px-2.5 py-1 text-xs"
+            />
+          )}
+
+          {persistedRecord && (
+            <StatusBadge
+              status={currentStatus}
+              variant={CHECKSHEET_STATUS_VARIANTS[currentStatus] || 'slate'}
+              showDot
+            />
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {perms.canViewHistory && (
+            <button
+              type="button"
+              onClick={() =>
+                navigate(
+                  machineId
+                    ? `/machines/inspection-history?machineId=${encodeURIComponent(machineId)}`
+                    : '/machines/inspection-history'
+                )
+              }
+              className="h-9 px-3.5 rounded-xl bg-white border border-[#d6deeb] hover:bg-[#f3f6fb] text-[#334155] hover:text-[#0b57d0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>Inspection History</span>
+            </button>
+          )}
+
+          {perms.canFillAndSubmit && persistedRecord && currentStatus !== 'Draft' && (
+            <button
+              type="button"
+              onClick={() => setSearchParams({ id: machineId, new: '1' })}
+              className="h-9 px-3.5 rounded-xl bg-white border border-[#d6deeb] hover:bg-[#f3f6fb] text-[#0b57d0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <span>New Checksheet</span>
+            </button>
+          )}
+
+          {isTechnicianEditable && (
+            <>
+              <button
+                type="button"
+                onClick={handleResetSheet}
+                className="h-9 px-3.5 rounded-xl bg-white border border-[#d6deeb] hover:bg-[#f3f6fb] text-[#334155] hover:text-[#0b57d0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Clear Sheet</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveDraft}
+                className="h-9 px-3.5 rounded-xl bg-white border border-[#d6deeb] hover:bg-[#f3f6fb] text-[#334155] hover:text-[#0b57d0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Save Draft</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmitChecksheet}
+                className="h-9 px-3.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Submit Checksheet</span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="h-9 px-3.5 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-[0_4px_12px_rgba(11,87,208,0.22)] transition-all cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Print Checksheet</span>
+          </button>
+        </div>
       </div>
 
-      {/* Exact Printable Check Sheet Document */}
+      {/* Scheduled Inspection Context Banner (Non-print) */}
+      {activeScheduleMeta && (
+        <div className="bg-[#eef4ff]/65 rounded-2xl border border-[#dce7ff] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs print:hidden">
+          <div className="flex flex-wrap items-center gap-3 text-[#1e3a8a] font-semibold">
+            <span>
+              Frequency:{' '}
+              <strong className="text-[#0b57d0]">
+                {activeFrequency || 'Unscheduled'}
+              </strong>{' '}
+              ({DAILY_CHECKSHEET_ITEMS.length} checkpoints)
+            </span>
+            {activeScheduleMeta.scheduledDueDate && (
+              <span>
+                Scheduled Due Date:{' '}
+                <strong className="text-[#0f172a]">
+                  {activeScheduleMeta.scheduledDueDate}
+                </strong>
+              </span>
+            )}
+            {activeScheduleMeta.technicianName && (
+              <span>
+                Assigned Technician:{' '}
+                <strong className="text-[#0f172a]">
+                  {activeScheduleMeta.technicianName}
+                </strong>
+              </span>
+            )}
+          </div>
+          {perms.canFillAndSubmit && !isAssignedToCurrentTechnician && (
+            <span className="text-[11px] font-bold text-[#b91c1c]">
+              Read-only: assigned to {activeScheduleMeta.technicianName}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Engineer / Admin Role-Specific Approval Bar (Non-print, shown only when actionable) */}
+      {canPerformEngineerReview && (
+        <div className="bg-white rounded-2xl border border-[#edf1f7] px-4 py-3 shadow-[0_1px_3px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row sm:items-center gap-3 text-xs print:hidden">
+          <span className="font-bold text-[#334155] shrink-0">
+            Engineer Review ({currentSheet.recordId}):
+          </span>
+          <input
+            type="text"
+            value={engineerRemarksInput}
+            onChange={(e) => setRoleRemark('engineerRemarks', e.target.value)}
+            placeholder="Optional Engineer review remarks..."
+            className="flex-1 h-9 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-medium text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
+          />
+          <button
+            type="button"
+            onClick={handleEngineerApprove}
+            className="h-9 px-4 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer shrink-0 self-end sm:self-auto"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>Approve</span>
+          </button>
+        </div>
+      )}
+
+      {canPerformAdminApproval && (
+        <div className="bg-white rounded-2xl border border-[#edf1f7] px-4 py-3 shadow-[0_1px_3px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row sm:items-center gap-3 text-xs print:hidden">
+          <span className="font-bold text-[#334155] shrink-0">
+            Admin Final Approval ({currentSheet.recordId}):
+          </span>
+          <input
+            type="text"
+            value={adminRemarksInput}
+            onChange={(e) => setRoleRemark('adminRemarks', e.target.value)}
+            placeholder="Optional final approval remarks..."
+            className="flex-1 h-9 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-medium text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
+          />
+          <button
+            type="button"
+            onClick={handleAdminApproveClose}
+            className="h-9 px-4 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer shrink-0 self-end sm:self-auto"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>Approve &amp; Close</span>
+          </button>
+        </div>
+      )}
+
+      {feedbackBanner && (
+        <div className="p-3.5 rounded-xl bg-[#e8f8ef] border border-[#bbf7d0] text-[#15803d] text-xs font-bold flex items-center gap-2 print:hidden">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{feedbackBanner}</span>
+        </div>
+      )}
+
+      {validationError && (
+        <div className="p-3.5 rounded-xl bg-[#feeceb] border border-[#fca5a5] text-[#b91c1c] text-xs font-bold flex items-center gap-2 print:hidden">
+          <XCircle className="w-4 h-4 shrink-0" />
+          <span>{validationError}</span>
+        </div>
+      )}
+
+      {/* Exact Original Printable Check Sheet Document */}
       <section className="bg-white rounded-2xl border border-[#e8eef5] shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 sm:p-5 overflow-x-auto">
         <div className="min-w-[1180px] text-[#000000] select-none">
           {/* Top Document Banner Table */}
@@ -163,7 +638,7 @@ const DailyChecksheet = () => {
             <tbody>
               <tr>
                 <td className="w-1/2 border-r border-[#1e293b] px-2.5 py-1 font-medium">
-                  Machine name : {CHECKSHEET_META.machineType}
+                  Machine name : {machineHeaderText}
                 </td>
                 <td className="w-1/2 px-2.5 py-1 font-medium">
                   Month:-
@@ -253,9 +728,8 @@ const DailyChecksheet = () => {
                   return (
                     <tr
                       key={item.sNo}
-                      className={`bg-white hover:bg-[#f8fafc] ${
-                        isLastInGroup ? 'border-b-2 border-b-[#1e293b]' : ''
-                      }`}
+                      className={`bg-white hover:bg-[#f8fafc] ${isLastInGroup ? 'border-b-2 border-b-[#1e293b]' : ''
+                        }`}
                     >
                       <td className="border border-[#1e293b] px-1 py-1.5 text-center font-medium">
                         {item.sNo}
@@ -281,15 +755,17 @@ const DailyChecksheet = () => {
                           <td
                             key={day}
                             onClick={() => handleToggleCell(item.sNo, day)}
-                            className={`border border-[#1e293b] text-center align-middle cursor-pointer transition-colors ${
-                              mark === 'OK'
+                            className={`border border-[#1e293b] text-center align-middle transition-colors ${isTechnicianEditable ? 'cursor-pointer' : ''
+                              } ${mark === 'OK'
                                 ? 'bg-[#f0fdf4]'
                                 : mark === 'NG'
                                   ? 'bg-[#fef2f2]'
                                   : mark === 'NA'
                                     ? 'bg-[#f8fafc]'
-                                    : 'hover:bg-[#eef4ff]'
-                            }`}
+                                    : isTechnicianEditable
+                                      ? 'hover:bg-[#eef4ff]'
+                                      : ''
+                              }`}
                           >
                             {renderMarkSymbol(mark)}
                           </td>
@@ -316,6 +792,7 @@ const DailyChecksheet = () => {
                   >
                     <input
                       type="text"
+                      readOnly={!isTechnicianEditable}
                       value={currentSheet.performedBy[day] || ''}
                       onChange={(e) =>
                         handleInitialChange('performedBy', day, e.target.value)
@@ -343,6 +820,7 @@ const DailyChecksheet = () => {
                   >
                     <input
                       type="text"
+                      readOnly={!isTechnicianEditable}
                       value={currentSheet.verifiedBy[day] || ''}
                       onChange={(e) =>
                         handleInitialChange('verifiedBy', day, e.target.value)
@@ -428,6 +906,7 @@ const DailyChecksheet = () => {
                     <td className="border border-[#1e293b] p-0">
                       <input
                         type="text"
+                        readOnly={!isTechnicianEditable}
                         value={currentSheet.observations[`${leftNum}-date`] || ''}
                         onChange={(e) =>
                           handleObservationChange(leftNum, 'date', e.target.value)
@@ -440,6 +919,7 @@ const DailyChecksheet = () => {
                     <td className="border border-[#1e293b] p-0">
                       <input
                         type="text"
+                        readOnly={!isTechnicianEditable}
                         value={currentSheet.observations[`${leftNum}-cpNo`] || ''}
                         onChange={(e) =>
                           handleObservationChange(leftNum, 'cpNo', e.target.value)
@@ -451,6 +931,7 @@ const DailyChecksheet = () => {
                     <td className="border border-[#1e293b] p-0">
                       <input
                         type="text"
+                        readOnly={!isTechnicianEditable}
                         value={currentSheet.observations[`${leftNum}-obs`] || ''}
                         onChange={(e) =>
                           handleObservationChange(leftNum, 'obs', e.target.value)
@@ -468,6 +949,7 @@ const DailyChecksheet = () => {
                     <td className="border border-[#1e293b] p-0">
                       <input
                         type="text"
+                        readOnly={!isTechnicianEditable}
                         value={currentSheet.observations[`${rightNum}-date`] || ''}
                         onChange={(e) =>
                           handleObservationChange(rightNum, 'date', e.target.value)
@@ -479,6 +961,7 @@ const DailyChecksheet = () => {
                     <td className="border border-[#1e293b] p-0">
                       <input
                         type="text"
+                        readOnly={!isTechnicianEditable}
                         value={currentSheet.observations[`${rightNum}-cpNo`] || ''}
                         onChange={(e) =>
                           handleObservationChange(rightNum, 'cpNo', e.target.value)
@@ -490,6 +973,7 @@ const DailyChecksheet = () => {
                     <td className="border border-[#1e293b] p-0">
                       <input
                         type="text"
+                        readOnly={!isTechnicianEditable}
                         value={currentSheet.observations[`${rightNum}-obs`] || ''}
                         onChange={(e) =>
                           handleObservationChange(rightNum, 'obs', e.target.value)
@@ -554,9 +1038,8 @@ const DailyChecksheet = () => {
                 {Array.from({ length: 18 }, (_, i) => (
                   <td
                     key={i}
-                    className={`border border-[#e2e8f0] ${
-                      i === 0 ? 'border-l-[#1e293b]' : ''
-                    } ${i === 17 ? 'border-r-[#1e293b]' : ''}`}
+                    className={`border border-[#e2e8f0] ${i === 0 ? 'border-l-[#1e293b]' : ''
+                      } ${i === 17 ? 'border-r-[#1e293b]' : ''}`}
                   />
                 ))}
               </tr>
@@ -567,6 +1050,7 @@ const DailyChecksheet = () => {
                   <td className="border border-[#1e293b] p-0">
                     <input
                       type="text"
+                      readOnly={!isTechnicianEditable}
                       value={rev.sNo}
                       onChange={(e) =>
                         handleRevisionChange(idx, 'sNo', e.target.value)
@@ -578,6 +1062,7 @@ const DailyChecksheet = () => {
                   <td className="border border-[#1e293b] p-0">
                     <input
                       type="text"
+                      readOnly={!isTechnicianEditable}
                       value={rev.description}
                       onChange={(e) =>
                         handleRevisionChange(idx, 'description', e.target.value)
@@ -589,6 +1074,7 @@ const DailyChecksheet = () => {
                   <td colSpan={2} className="border border-[#1e293b] p-0">
                     <input
                       type="text"
+                      readOnly={!isTechnicianEditable}
                       value={rev.revisionNo}
                       onChange={(e) =>
                         handleRevisionChange(idx, 'revisionNo', e.target.value)
@@ -600,6 +1086,7 @@ const DailyChecksheet = () => {
                   <td colSpan={3} className="border border-[#1e293b] p-0">
                     <input
                       type="text"
+                      readOnly={!isTechnicianEditable}
                       value={rev.revisionDate}
                       onChange={(e) =>
                         handleRevisionChange(idx, 'revisionDate', e.target.value)
@@ -611,9 +1098,8 @@ const DailyChecksheet = () => {
                   {Array.from({ length: 18 }, (_, i) => (
                     <td
                       key={i}
-                      className={`border border-[#e2e8f0] ${
-                        i === 0 ? 'border-l-[#1e293b]' : ''
-                      } ${i === 17 ? 'border-r-[#1e293b]' : ''}`}
+                      className={`border border-[#e2e8f0] ${i === 0 ? 'border-l-[#1e293b]' : ''
+                        } ${i === 17 ? 'border-r-[#1e293b]' : ''}`}
                     />
                   ))}
                 </tr>
@@ -631,9 +1117,8 @@ const DailyChecksheet = () => {
                 {Array.from({ length: 18 }, (_, i) => (
                   <td
                     key={i}
-                    className={`border border-[#e2e8f0] ${
-                      i === 0 ? 'border-l-[#1e293b]' : ''
-                    } ${i === 17 ? 'border-r-[#1e293b]' : ''}`}
+                    className={`border border-[#e2e8f0] ${i === 0 ? 'border-l-[#1e293b]' : ''
+                      } ${i === 17 ? 'border-r-[#1e293b]' : ''}`}
                   />
                 ))}
               </tr>
@@ -643,6 +1128,7 @@ const DailyChecksheet = () => {
                 <td className="border border-[#1e293b] p-0">
                   <input
                     type="text"
+                    readOnly={!isTechnicianEditable}
                     value={currentSheet.revisions[4]?.sNo || ''}
                     onChange={(e) =>
                       handleRevisionChange(4, 'sNo', e.target.value)
@@ -654,6 +1140,7 @@ const DailyChecksheet = () => {
                 <td className="border border-[#1e293b] p-0">
                   <input
                     type="text"
+                    readOnly={!isTechnicianEditable}
                     value={currentSheet.revisions[4]?.description || ''}
                     onChange={(e) =>
                       handleRevisionChange(4, 'description', e.target.value)
@@ -665,6 +1152,7 @@ const DailyChecksheet = () => {
                 <td colSpan={2} className="border border-[#1e293b] p-0">
                   <input
                     type="text"
+                    readOnly={!isTechnicianEditable}
                     value={currentSheet.revisions[4]?.revisionNo || ''}
                     onChange={(e) =>
                       handleRevisionChange(4, 'revisionNo', e.target.value)
@@ -676,6 +1164,7 @@ const DailyChecksheet = () => {
                 <td colSpan={3} className="border border-[#1e293b] p-0">
                   <input
                     type="text"
+                    readOnly={!isTechnicianEditable}
                     value={currentSheet.revisions[4]?.revisionDate || ''}
                     onChange={(e) =>
                       handleRevisionChange(4, 'revisionDate', e.target.value)
@@ -687,9 +1176,8 @@ const DailyChecksheet = () => {
                 {Array.from({ length: 18 }, (_, i) => (
                   <td
                     key={i}
-                    className={`border border-[#e2e8f0] border-b-[#1e293b] ${
-                      i === 0 ? 'border-l-[#1e293b]' : ''
-                    } ${i === 17 ? 'border-r-[#1e293b]' : ''}`}
+                    className={`border border-[#e2e8f0] border-b-[#1e293b] ${i === 0 ? 'border-l-[#1e293b]' : ''
+                      } ${i === 17 ? 'border-r-[#1e293b]' : ''}`}
                   />
                 ))}
               </tr>

@@ -6,7 +6,6 @@ import {
   XCircle,
   AlertTriangle,
   ShieldCheck,
-  Camera,
   Eye,
   Lock,
 } from 'lucide-react';
@@ -20,8 +19,9 @@ const PMFailureReportView = () => {
   const [searchParams] = useSearchParams();
   const pmIdParam = searchParams.get('pmId');
 
-  const { user } = useAuth();
+  const { user, activeRole } = useAuth();
   const { adminFailureQueue, closeFailedPmRecord } = useMaintenance();
+  const isAdmin = activeRole === 'Admin';
 
   const record =
     adminFailureQueue.find((r) => r.pmId === pmIdParam) ||
@@ -31,7 +31,6 @@ const PMFailureReportView = () => {
   const [adminRemarks, setAdminRemarks] = useState(record?.adminRemarks || '');
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [justClosed, setJustClosed] = useState(false);
-  const [previewImage, setPreviewImage] = useState(null);
 
   if (!record) {
     return (
@@ -55,13 +54,16 @@ const PMFailureReportView = () => {
   const displayStatus = isClosed ? 'Closed' : 'Pending Admin Review';
 
   const handleConfirmClose = () => {
-    closeFailedPmRecord(
+    if (!isAdmin || isClosed) return;
+    const closed = closeFailedPmRecord(
       record.pmId,
       adminRemarks,
       `${user?.name || 'Rajesh Kumar'} (Admin)`
     );
     setIsConfirmOpen(false);
-    setJustClosed(true);
+    if (closed) {
+      setJustClosed(true);
+    }
   };
 
   return (
@@ -95,10 +97,22 @@ const PMFailureReportView = () => {
           </p>
         </div>
 
-        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#f1f5f9] text-[#475569] text-xs font-bold self-start sm:self-center">
-          <Lock className="w-3.5 h-3.5" />
-          <span>Technician Data Locked</span>
-        </span>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          <button
+            type="button"
+            onClick={() =>
+              navigate(`/machines/pm-checksheet?pmId=${encodeURIComponent(record.pmId)}`)
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#eef4ff] hover:bg-[#0b57d0] text-[#0b57d0] hover:text-white text-xs font-bold transition-colors cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Open PM Checksheet</span>
+          </button>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#f1f5f9] text-[#475569] text-xs font-bold">
+            <Lock className="w-3.5 h-3.5" />
+            <span>Technician Data Locked</span>
+          </span>
+        </div>
       </div>
 
       {justClosed && (
@@ -111,202 +125,104 @@ const PMFailureReportView = () => {
         </div>
       )}
 
-      {/* 1. Machine Information */}
+      {/* 1. PM Summary & Failed Checklist Details */}
       <section className="bg-white rounded-2xl border border-[#edf1f7] shadow-[0_2px_12px_rgba(15,23,42,0.03)] overflow-hidden text-xs">
-        <div className="px-6 py-3.5 bg-[#f8fafc] border-b border-[#edf1f7]">
-          <h3 className="text-sm font-extrabold text-[#0f172a]">Machine Information</h3>
-        </div>
-        <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-            <p className="text-[#64748b]">Machine Name &amp; ID</p>
-            <p className="font-extrabold text-[#0f172a] mt-0.5">
-              {record.machineId} — {record.machineName}
-            </p>
-          </div>
-          <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-            <p className="text-[#64748b]">Production Line</p>
-            <p className="font-bold text-[#0f172a] mt-0.5">{record.line}</p>
-          </div>
-          <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-            <p className="text-[#64748b]">PM Date</p>
-            <p className="font-bold text-[#0f172a] mt-0.5">{record.scheduledDate}</p>
-          </div>
-          <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-            <p className="text-[#64748b]">PM Frequency</p>
-            <p className="font-bold text-[#0b57d0] mt-0.5">
-              {record.frequency || 'Scheduled PM'}
-            </p>
-          </div>
-          <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-            <p className="text-[#64748b]">Assigned Engineer</p>
-            <p className="font-bold text-[#0f172a] mt-0.5">{record.engineerName}</p>
-          </div>
-          <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-            <p className="text-[#64748b]">Assigned Technician</p>
-            <p className="font-bold text-[#0f172a] mt-0.5">{record.technicianName}</p>
-          </div>
-        </div>
-      </section>
-
-      {/* 2. PM Checklist Responses */}
-      <section className="bg-white rounded-2xl border border-[#edf1f7] shadow-[0_2px_12px_rgba(15,23,42,0.03)] overflow-hidden text-xs">
-        <div className="px-6 py-3.5 bg-[#f8fafc] border-b border-[#edf1f7] flex items-center justify-between">
-          <h3 className="text-sm font-extrabold text-[#0f172a]">
-            PM Checklist Responses
-          </h3>
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#feeceb] text-[#b91c1c] text-xs font-extrabold">
-            <AlertTriangle className="w-3.5 h-3.5" />
-            {record.failedItems.length} Failed Checkpoint
-            {record.failedItems.length > 1 ? 's' : ''}
-          </span>
-        </div>
-
-        <div className="p-6 space-y-3">
-          {record.checklistItems.map((item, idx) => {
-            const isFail = item.result === 'Fail';
-            return (
-              <div
-                key={item.id || idx}
-                className={`p-4 rounded-xl border space-y-2 ${
-                  isFail
-                    ? 'bg-[#feeceb]/60 border-[#fca5a5]'
-                    : 'bg-[#f8fafc] border-[#edf1f7]'
-                }`}
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-start gap-2.5">
-                    <span
-                      className={`w-6 h-6 rounded-lg font-extrabold flex items-center justify-center shrink-0 ${
-                        isFail
-                          ? 'bg-[#dc2626] text-white'
-                          : 'bg-[#eef4ff] text-[#0b57d0]'
-                      }`}
-                    >
-                      {idx + 1}
-                    </span>
-                    <p
-                      className={`font-bold leading-snug pt-0.5 ${
-                        isFail ? 'text-[#991b1b]' : 'text-[#0f172a]'
-                      }`}
-                    >
-                      {item.task}
-                    </p>
-                  </div>
-
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-extrabold shrink-0 self-start sm:self-center ${
-                      isFail
-                        ? 'bg-[#dc2626] text-white'
-                        : 'bg-[#e8f8ef] text-[#15803d]'
-                    }`}
-                  >
-                    {isFail ? (
-                      <XCircle className="w-3.5 h-3.5" />
-                    ) : (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    )}
-                    <span>{item.result}</span>
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                  <div>
-                    <span className="text-[#64748b] font-semibold">
-                      {item.paramLabel}:{' '}
-                    </span>
-                    <span
-                      className={`font-extrabold ${
-                        isFail ? 'text-[#b91c1c]' : 'text-[#0f172a]'
-                      }`}
-                    >
-                      {item.paramValue}
-                    </span>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <span className="text-[#64748b] font-semibold">Remarks: </span>
-                    <span
-                      className={
-                        isFail
-                          ? 'font-bold text-[#991b1b]'
-                          : 'font-medium text-[#334155]'
-                      }
-                    >
-                      {item.remarks || '—'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-
-          {/* Technician Overall Remarks */}
-          <div className="pt-3 border-t border-[#f1f5f9]">
-            <p className="font-bold text-[#334155] mb-1.5">
-              Technician Overall Remarks
-            </p>
-            <p className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7] text-[#334155] leading-relaxed">
-              {record.technicianRemarks || 'No overall remarks recorded.'}
-            </p>
-          </div>
-
-          {/* Supporting Uploaded Images */}
-          <div className="pt-3 border-t border-[#f1f5f9] space-y-2.5">
-            <p className="font-bold text-[#334155] flex items-center gap-1.5">
-              <Camera className="w-4 h-4 text-[#0b57d0]" />
-              <span>
-                Supporting Uploaded Images ({record.uploadedImages?.length || 0})
-              </span>
-            </p>
-            {record.uploadedImages && record.uploadedImages.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {record.uploadedImages.map((img, i) => (
-                  <div
-                    key={img.id || i}
-                    className="p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7] flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-bold text-[#0f172a] truncate">{img.name}</p>
-                      <p className="text-[10.5px] text-[#64748b]">{img.uploadedAt}</p>
-                    </div>
-                    {img.url && (
-                      <button
-                        type="button"
-                        onClick={() => setPreviewImage(img)}
-                        className="p-1.5 rounded-lg bg-[#eef4ff] text-[#0b57d0] hover:bg-[#0b57d0] hover:text-white cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[#64748b] p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-                No supporting images attached.
+        <div className="p-6 space-y-5">
+          {/* Compact PM Metadata Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
+              <p className="text-[#64748b]">Machine</p>
+              <p className="font-extrabold text-[#0f172a] mt-0.5">
+                {record.machineId} — {record.machineName}
               </p>
-            )}
+            </div>
+            <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
+              <p className="text-[#64748b]">Scheduled PM Date</p>
+              <p className="font-bold text-[#0f172a] mt-0.5">{record.scheduledDate}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
+              <p className="text-[#64748b]">Inspection Date</p>
+              <p className="font-bold text-[#0f172a] mt-0.5">
+                {record.inspectionDate || record.scheduledDate}
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
+              <p className="text-[#64748b]">Technician</p>
+              <p className="font-bold text-[#0f172a] mt-0.5">{record.technicianName}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
+              <p className="text-[#64748b]">Assigned Engineer</p>
+              <p className="font-bold text-[#0f172a] mt-0.5">{record.engineerName}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
+              <p className="text-[#64748b]">Submission Date</p>
+              <p className="font-bold text-[#0b57d0] mt-0.5">{record.submissionDate}</p>
+            </div>
           </div>
-        </div>
-      </section>
 
-      {/* 3. Submission Details */}
-      <section className="bg-white rounded-2xl border border-[#edf1f7] shadow-[0_2px_12px_rgba(15,23,42,0.03)] overflow-hidden text-xs">
-        <div className="px-6 py-3.5 bg-[#f8fafc] border-b border-[#edf1f7]">
-          <h3 className="text-sm font-extrabold text-[#0f172a]">Submission Details</h3>
-        </div>
-        <div className="p-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-            <p className="text-[#64748b]">Inspection Date</p>
-            <p className="font-bold text-[#0f172a] mt-0.5">{record.inspectionDate}</p>
+          {/* Failed Checklist Items */}
+          <div className="space-y-2.5 pt-2 border-t border-[#f1f5f9]">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-[#0f172a]">
+                Failed Checklist Items
+              </h3>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#feeceb] text-[#b91c1c] text-xs font-extrabold">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                {record.failedItems.length} Failed
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {record.failedItems.map((item, idx) => (
+                <div
+                  key={item.id || idx}
+                  className="p-4 rounded-xl border bg-[#feeceb]/50 border-[#fca5a5] space-y-2"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-start gap-2.5">
+                      <span className="w-6 h-6 rounded-lg font-extrabold flex items-center justify-center shrink-0 bg-[#dc2626] text-white">
+                        {idx + 1}
+                      </span>
+                      <p className="font-bold leading-snug pt-0.5 text-[#991b1b]">
+                        {item.task}
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-extrabold shrink-0 self-start sm:self-center bg-[#dc2626] text-white">
+                      <XCircle className="w-3.5 h-3.5" />
+                      <span>{item.result}</span>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                    <div>
+                      <span className="text-[#64748b] font-semibold">
+                        {item.paramLabel}:{' '}
+                      </span>
+                      <span className="font-extrabold text-[#b91c1c]">
+                        {item.paramValue}
+                      </span>
+                    </div>
+                    {item.remarks && (
+                      <div className="sm:col-span-2">
+                        <span className="text-[#64748b] font-semibold">Remarks: </span>
+                        <span className="font-bold text-[#991b1b]">{item.remarks}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-            <p className="text-[#64748b]">Submission Date</p>
-            <p className="font-bold text-[#0b57d0] mt-0.5">{record.submissionDate}</p>
-          </div>
-          <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7]">
-            <p className="text-[#64748b]">Technician Name</p>
-            <p className="font-bold text-[#0f172a] mt-0.5">{record.technicianName}</p>
-          </div>
+
+          {/* Failure Remarks (shown only when present) */}
+          {record.technicianRemarks?.trim() && (
+            <div className="pt-2 border-t border-[#f1f5f9]">
+              <p className="font-bold text-[#334155] mb-1.5">Failure Remarks</p>
+              <p className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7] text-[#334155] leading-relaxed">
+                {record.technicianRemarks}
+              </p>
+            </div>
+          )}
         </div>
       </section>
 
@@ -347,7 +263,7 @@ const PMFailureReportView = () => {
               </p>
             </div>
           </div>
-        ) : (
+        ) : isAdmin ? (
           <div className="space-y-4">
             <div>
               <label className="block font-bold text-[#334155] mb-1.5">
@@ -373,12 +289,19 @@ const PMFailureReportView = () => {
               </button>
             </div>
           </div>
+        ) : (
+          <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7] text-[#475569] flex items-center gap-2">
+            <Lock className="w-4 h-4 text-[#64748b] shrink-0" />
+            <span>
+              This failed PM submission is awaiting Admin review and closure. Only Admin can close failed PM records.
+            </span>
+          </div>
         )}
       </section>
 
       {/* Confirmation Modal */}
       <Modal
-        isOpen={isConfirmOpen}
+        isOpen={isAdmin && isConfirmOpen}
         onClose={() => setIsConfirmOpen(false)}
         title="Confirm PM Failure Closure"
         subtitle={`${record.pmId} • ${record.machineId} (${record.machineName})`}
@@ -415,23 +338,6 @@ const PMFailureReportView = () => {
             </button>
           </div>
         </div>
-      </Modal>
-
-      {/* Image Preview Modal */}
-      <Modal
-        isOpen={Boolean(previewImage)}
-        onClose={() => setPreviewImage(null)}
-        title={previewImage?.name || 'Inspection Image'}
-      >
-        {previewImage && (
-          <div className="p-6 text-center">
-            <img
-              src={previewImage.url}
-              alt={previewImage.name}
-              className="max-h-[60vh] mx-auto rounded-xl border border-[#edf1f7]"
-            />
-          </div>
-        )}
       </Modal>
     </div>
   );

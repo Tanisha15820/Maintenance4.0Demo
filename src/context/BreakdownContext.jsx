@@ -1,11 +1,82 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import {
   initialBreakdownRecords,
   calculateDowntimeMinutes,
 } from '../features/breakdowns/breakdownData';
 import { initialRcaReports } from '../features/breakdowns/rcaData';
+import { loadFromStorage, saveToStorage } from '../utils/storage';
 
 const BreakdownContext = createContext(null);
+
+const BREAKDOWNS_STORAGE_KEY = 'sanko_gosei_breakdowns_v1';
+const RCA_REPORTS_STORAGE_KEY = 'sanko_gosei_rca_reports_v1';
+
+const loadInitialBreakdowns = () => {
+  const saved = loadFromStorage(BREAKDOWNS_STORAGE_KEY, null);
+  if (!Array.isArray(saved) || saved.length === 0) {
+    return initialBreakdownRecords;
+  }
+
+  const seenIds = new Set();
+  const validRecords = [];
+  for (const item of saved) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      typeof item.breakdownId === 'string' &&
+      item.breakdownId.trim() &&
+      !seenIds.has(item.breakdownId)
+    ) {
+      seenIds.add(item.breakdownId);
+      validRecords.push(item);
+    }
+  }
+
+  return validRecords.length > 0 ? validRecords : initialBreakdownRecords;
+};
+
+const loadInitialRcaReports = () => {
+  const saved = loadFromStorage(RCA_REPORTS_STORAGE_KEY, null);
+  if (!Array.isArray(saved) || saved.length === 0) {
+    return initialRcaReports;
+  }
+
+  const seenIds = new Set();
+  const validReports = [];
+  for (const item of saved) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      typeof item.rcaId === 'string' &&
+      item.rcaId.trim() &&
+      typeof item.breakdownId === 'string' &&
+      item.breakdownId.trim() &&
+      !seenIds.has(item.rcaId)
+    ) {
+      seenIds.add(item.rcaId);
+      validReports.push(item);
+    }
+  }
+
+  return validReports.length > 0 ? validReports : initialRcaReports;
+};
+
+const getNextSequenceNumber = (items, idField, fallbackBase = 0) => {
+  let maxNum = fallbackBase;
+  for (const item of items) {
+    const idValue = item?.[idField];
+    if (typeof idValue === 'string') {
+      const match = idValue.match(/(\d+)$/);
+      if (match) {
+        const parsed = parseInt(match[1], 10);
+        if (!Number.isNaN(parsed) && parsed > maxNum) {
+          maxNum = parsed;
+        }
+      }
+    }
+  }
+  return maxNum + 1;
+};
 
 const formatNowTimestamp = () => {
   const now = new Date();
@@ -25,10 +96,18 @@ const formatTodayDate = () => {
   return `${yyyy}-${mm}-${dd}`;
 };
 
-// Shared in-memory React state for Breakdown Management and RCA Management (no localStorage)
+// Shared React state for Breakdown Management and RCA Management with localStorage persistence
 export const BreakdownProvider = ({ children }) => {
-  const [breakdowns, setBreakdowns] = useState(initialBreakdownRecords);
-  const [rcaReports, setRcaReports] = useState(initialRcaReports);
+  const [breakdowns, setBreakdowns] = useState(loadInitialBreakdowns);
+  const [rcaReports, setRcaReports] = useState(loadInitialRcaReports);
+
+  useEffect(() => {
+    saveToStorage(BREAKDOWNS_STORAGE_KEY, breakdowns);
+  }, [breakdowns]);
+
+  useEffect(() => {
+    saveToStorage(RCA_REPORTS_STORAGE_KEY, rcaReports);
+  }, [rcaReports]);
 
   const addBreakdown = (newBreakdown) => {
     setBreakdowns((prev) => [newBreakdown, ...prev]);
@@ -91,14 +170,23 @@ export const BreakdownProvider = ({ children }) => {
     return normalizedReport;
   };
 
-  // Admin: Approve & Close RCA (never modifies Engineer fields or repair completion time)
-  const approveAndCloseRca = (rcaId, adminRemarks, adminName = 'Rajesh Kumar (Admin)') => {
-    const closedAt = formatNowTimestamp();
+  // Admin: Approve & Close RCA (only allowed for submitted RCAs in Pending Admin Review)
+  const approveAndCloseRca = (rcaId, adminRemarks = '', adminName = 'Admin') => {
     const targetReport = rcaReports.find((r) => r.rcaId === rcaId);
-    if (!targetReport) return;
+    if (!targetReport || targetReport.status !== 'Pending Admin Review') {
+      return false;
+    }
 
+    const targetBreakdown = breakdowns.find(
+      (b) => b.breakdownId === targetReport.breakdownId
+    );
+    if (!targetBreakdown) {
+      return false;
+    }
+
+    const closedAt = formatNowTimestamp();
     const finalAdminRemarks =
-      adminRemarks.trim() ||
+      (adminRemarks || '').trim() ||
       'Root cause analysis and corrective/preventive actions verified. Formally closed by Admin.';
 
     setRcaReports((prev) =>
@@ -128,6 +216,8 @@ export const BreakdownProvider = ({ children }) => {
           : b
       )
     );
+
+    return true;
   };
 
   // Helper: breakdowns eligible for RCA (downtime strictly > 30 minutes)
@@ -142,8 +232,11 @@ export const BreakdownProvider = ({ children }) => {
   const getRcaByBreakdownId = (breakdownId) =>
     rcaReports.find((r) => r.breakdownId === breakdownId) || null;
 
+  const getNextBreakdownId = () =>
+    `BD-2026-${String(getNextSequenceNumber(breakdowns, 'breakdownId', 44)).padStart(3, '0')}`;
+
   const getNextRcaId = () =>
-    `RCA-2026-${String(rcaReports.length + 1).padStart(3, '0')}`;
+    `RCA-2026-${String(getNextSequenceNumber(rcaReports, 'rcaId', 0)).padStart(3, '0')}`;
 
   return (
     <BreakdownContext.Provider
@@ -156,6 +249,7 @@ export const BreakdownProvider = ({ children }) => {
         saveRcaReport,
         approveAndCloseRca,
         getRcaByBreakdownId,
+        getNextBreakdownId,
         getNextRcaId,
       }}
     >

@@ -5,21 +5,17 @@ import {
   Eye,
   RefreshCw,
   Calendar,
-  AlertTriangle,
   ClipboardCheck,
   UserCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useBreakdowns } from '../../context/BreakdownContext';
+import { useMachines } from '../../context/MachineContext';
 import StatusBadge from '../../components/common/StatusBadge';
 import SearchInput from '../../components/common/SearchInput';
 import TablePagination from '../../components/common/TablePagination';
 import { usePagination } from '../../hooks/usePagination';
-import {
-  calculateDowntimeMinutes,
-  formatDowntime,
-  formatDateTimeDisplay,
-} from './breakdownData';
+import { calculateDowntimeMinutes } from './breakdownData';
 import { RCA_STATUS_VARIANTS } from './rcaData';
 
 const RCAManagement = () => {
@@ -31,6 +27,12 @@ const RCAManagement = () => {
     rcaEligibleBreakdowns,
     getRcaByBreakdownId,
   } = useBreakdowns();
+  const { machines } = useMachines();
+
+  const machineById = machines.reduce((acc, m) => {
+    acc[m.id] = m;
+    return acc;
+  }, {});
 
   // Admin Register Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,11 +45,16 @@ const RCAManagement = () => {
   const [engStatusFilter, setEngStatusFilter] = useState('All Status');
 
   const isAdminView = activeRole === 'Admin';
-  const currentEngineerName = user?.name || 'Karan Mehta';
+  const currentEngineerName = (user?.name || '').trim();
 
   // Engineer View: only breakdowns with downtime > 30 mins assigned to this engineer
   const engineerActionPlans = rcaEligibleBreakdowns
-    .filter((b) => b.assignedEngineer === currentEngineerName)
+    .filter(
+      (b) =>
+        Boolean(currentEngineerName) &&
+        (b.assignedEngineer || '').trim().toLowerCase() ===
+          currentEngineerName.toLowerCase()
+    )
     .map((b) => {
       const linkedRca = getRcaByBreakdownId(b.breakdownId);
       const rcaStatus = linkedRca ? linkedRca.status : 'RCA Required';
@@ -55,8 +62,13 @@ const RCAManagement = () => {
         b.breakdownStartTime,
         b.actualRepairCompletionTime
       );
+      const machineMeta = machineById[b.machineId];
       return {
         ...b,
+        machineName: machineMeta?.name || b.machineName,
+        machineCategory: machineMeta?.category || '—',
+        machineModel: machineMeta?.model || '—',
+        machineSerialNo: machineMeta?.serialNo || '—',
         linkedRca,
         rcaStatus,
         downtimeMins,
@@ -66,10 +78,17 @@ const RCAManagement = () => {
       const q = engSearch.trim().toLowerCase();
       const matchesSearch =
         !q ||
-        row.breakdownId.toLowerCase().includes(q) ||
-        row.machineName.toLowerCase().includes(q) ||
-        row.machineId.toLowerCase().includes(q) ||
-        row.plantLine.toLowerCase().includes(q);
+        [
+          row.linkedRca?.rcaId,
+          row.breakdownId,
+          row.machineId,
+          row.machineName,
+          row.machineModel,
+          row.machineSerialNo,
+          row.problemDescription,
+        ]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q));
       const matchesStatus =
         engStatusFilter === 'All Status' || row.rcaStatus === engStatusFilter;
       return matchesSearch && matchesStatus;
@@ -80,22 +99,37 @@ const RCAManagement = () => {
     .filter((r) => r.status !== 'Draft')
     .map((report) => {
       const bd = breakdowns.find((b) => b.breakdownId === report.breakdownId);
+      const machineId = bd?.machineId || '—';
+      const machineMeta = machineById[machineId];
       return {
         ...report,
-        machineId: bd?.machineId || '—',
-        machineName: bd?.machineName || report.productName || '—',
-        plantLine: bd?.plantLine || '—',
+        machineId,
+        machineName: machineMeta?.name || bd?.machineName || report.productName || '—',
+        machineCategory: machineMeta?.category || '—',
+        machineModel: machineMeta?.model || '—',
+        machineSerialNo: machineMeta?.serialNo || '—',
+        breakdownDate: bd?.breakdownDate || report.submissionDate || '—',
+        assignedEngineer: bd?.assignedEngineer || report.submittedBy || '—',
       };
     })
     .filter((row) => {
       const q = searchQuery.trim().toLowerCase();
       const matchesSearch =
         !q ||
-        row.rcaId.toLowerCase().includes(q) ||
-        row.breakdownId.toLowerCase().includes(q) ||
-        row.machineName.toLowerCase().includes(q) ||
-        row.productName.toLowerCase().includes(q) ||
-        row.submittedBy.toLowerCase().includes(q);
+        [
+          row.rcaId,
+          row.breakdownId,
+          row.machineId,
+          row.machineName,
+          row.machineModel,
+          row.machineSerialNo,
+          row.problemDescription,
+          row.finalRootCause,
+          row.assignedEngineer,
+          row.submittedBy,
+        ]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q));
       const matchesStatus =
         statusFilter === 'All Status' || row.status === statusFilter;
       const matchesFrom =
@@ -250,14 +284,14 @@ const RCAManagement = () => {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-[#f8fafc] border-b border-[#f1f5f9] text-[11px] font-bold text-[#64748b] uppercase tracking-wider">
-                    <th className="py-3.5 px-5">RCA ID</th>
-                    <th className="py-3.5 px-5">Breakdown ID</th>
-                    <th className="py-3.5 px-5">Machine / Product</th>
-                    <th className="py-3.5 px-5">Submitted By</th>
-                    <th className="py-3.5 px-5">Submission Date</th>
-                    <th className="py-3.5 px-5">Target Date</th>
-                    <th className="py-3.5 px-5">Status</th>
-                    <th className="py-3.5 px-5 text-right">Actions</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">RCA ID</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">Breakdown ID</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">Machine ID</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">Machine Name</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">Breakdown Date</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">Assigned Engineer</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">RCA Status</th>
+                    <th className="py-3.5 px-5 text-right whitespace-nowrap">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#f1f5f9] text-[13px]">
@@ -272,20 +306,17 @@ const RCAManagement = () => {
                       <td className="py-3.5 px-5 font-bold text-[#0f172a] whitespace-nowrap">
                         {row.breakdownId}
                       </td>
-                      <td className="py-3.5 px-5 whitespace-nowrap">
-                        <span className="font-semibold text-[#0f172a] block">
-                          {row.machineId} — {row.machineName}
-                        </span>
-                        <span className="text-xs text-[#64748b]">{row.productName}</span>
+                      <td className="py-3.5 px-5 font-bold text-[#0b57d0] whitespace-nowrap">
+                        {row.machineId}
+                      </td>
+                      <td className="py-3.5 px-5 font-semibold text-[#0f172a] whitespace-nowrap">
+                        {row.machineName}
+                      </td>
+                      <td className="py-3.5 px-5 text-[#475569] whitespace-nowrap">
+                        {row.breakdownDate}
                       </td>
                       <td className="py-3.5 px-5 font-medium text-[#334155] whitespace-nowrap">
-                        {row.submittedBy}
-                      </td>
-                      <td className="py-3.5 px-5 text-[#475569] whitespace-nowrap">
-                        {row.submissionDate || '—'}
-                      </td>
-                      <td className="py-3.5 px-5 text-[#475569] whitespace-nowrap">
-                        {row.targetDate || row.targetCompletionDate || '—'}
+                        {row.assignedEngineer}
                       </td>
                       <td className="py-3.5 px-5 whitespace-nowrap">
                         <StatusBadge
@@ -359,7 +390,7 @@ const RCAManagement = () => {
                   <SearchInput
                     value={engSearch}
                     onChange={setEngSearch}
-                    placeholder="Search breakdown ID, machine, line..."
+                    placeholder="Search breakdown ID, machine..."
                     variant="bordered"
                   />
                 </div>
@@ -398,16 +429,14 @@ const RCAManagement = () => {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-[#f8fafc] border-b border-[#f1f5f9] text-[11px] font-bold text-[#64748b] uppercase tracking-wider">
-                    <th className="py-3.5 px-4">Breakdown ID</th>
-                    <th className="py-3.5 px-4">Machine Name</th>
-                    <th className="py-3.5 px-4">Machine ID</th>
-                    <th className="py-3.5 px-4">Production Line</th>
-                    <th className="py-3.5 px-4">Breakdown Date</th>
-                    <th className="py-3.5 px-4">Start Time</th>
-                    <th className="py-3.5 px-4">Total Downtime</th>
-                    <th className="py-3.5 px-4">Assigned Engineer</th>
-                    <th className="py-3.5 px-4">RCA Status</th>
-                    <th className="py-3.5 px-4 text-right">Action</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">RCA ID</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">Breakdown ID</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">Machine ID</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">Machine Name</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">Breakdown Date</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">Assigned Engineer</th>
+                    <th className="py-3.5 px-5 whitespace-nowrap">RCA Status</th>
+                    <th className="py-3.5 px-5 text-right whitespace-nowrap">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#f1f5f9] text-[13px]">
@@ -420,41 +449,32 @@ const RCAManagement = () => {
                         key={row.breakdownId}
                         className="hover:bg-[#f8fafc]/80 transition-colors"
                       >
-                        <td className="py-3.5 px-4 font-extrabold text-[#0b57d0] whitespace-nowrap">
+                        <td className="py-3.5 px-5 font-extrabold text-[#0b57d0] whitespace-nowrap">
+                          {row.linkedRca?.rcaId || '—'}
+                        </td>
+                        <td className="py-3.5 px-5 font-bold text-[#0f172a] whitespace-nowrap">
                           {row.breakdownId}
                         </td>
-                        <td className="py-3.5 px-4 font-semibold text-[#0f172a] whitespace-nowrap">
-                          {row.machineName}
-                        </td>
-                        <td className="py-3.5 px-4 font-bold text-[#334155] whitespace-nowrap">
+                        <td className="py-3.5 px-5 font-bold text-[#0b57d0] whitespace-nowrap">
                           {row.machineId}
                         </td>
-                        <td className="py-3.5 px-4 text-[#475569] whitespace-nowrap">
-                          {row.plantLine}
+                        <td className="py-3.5 px-5 font-semibold text-[#0f172a] whitespace-nowrap">
+                          {row.machineName}
                         </td>
-                        <td className="py-3.5 px-4 text-[#475569] whitespace-nowrap">
+                        <td className="py-3.5 px-5 text-[#475569] whitespace-nowrap">
                           {row.breakdownDate}
                         </td>
-                        <td className="py-3.5 px-4 text-[#475569] whitespace-nowrap">
-                          {formatDateTimeDisplay(row.breakdownStartTime)}
-                        </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1 font-extrabold text-[#b91c1c]">
-                            <AlertTriangle className="w-3.5 h-3.5 text-[#dc2626]" />
-                            {formatDowntime(row.downtimeMins)}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 font-medium text-[#334155] whitespace-nowrap">
+                        <td className="py-3.5 px-5 font-medium text-[#334155] whitespace-nowrap">
                           {row.assignedEngineer}
                         </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap">
+                        <td className="py-3.5 px-5 whitespace-nowrap">
                           <StatusBadge
                             status={row.rcaStatus}
                             variant={RCA_STATUS_VARIANTS[row.rcaStatus] || 'blue'}
                             showDot
                           />
                         </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <td className="py-3.5 px-5 text-right whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() =>
@@ -490,7 +510,7 @@ const RCAManagement = () => {
                   })}
                   {engineerActionPlans.length === 0 && (
                     <tr>
-                      <td colSpan={10} className="py-10 text-center text-sm text-[#64748b]">
+                      <td colSpan={8} className="py-10 text-center text-sm text-[#64748b]">
                         No assigned breakdowns exceeding 30 minutes of downtime found.
                       </td>
                     </tr>

@@ -10,6 +10,8 @@ import Dashboard from '../features/dashboard/Dashboard';
 import MachineStatus from '../features/machines/MachineStatus';
 import MachineDetails from '../features/machines/MachineDetails';
 import DailyChecksheet from '../features/machines/DailyChecksheet';
+import MachineInspectionSchedule from '../features/machines/MachineInspectionSchedule';
+import MachineInspectionHistory from '../features/machines/MachineInspectionHistory';
 import PMChecksheet from '../features/machines/PMChecksheet';
 import BreakdownManagement from '../features/breakdowns/BreakdownManagement';
 import RCAManagement from '../features/breakdowns/RCAManagement';
@@ -18,7 +20,6 @@ import RCAReportView from '../features/breakdowns/RCAReportView';
 import ProductionMonitoring from '../features/production/ProductionMonitoring';
 import ProductionPlan from '../features/production/ProductionPlan';
 import PMCalendar from '../features/maintenance/PMCalendar';
-import PMChecklist from '../features/maintenance/PMChecklist';
 import PMHistory from '../features/maintenance/PMHistory';
 import PMFailureReview from '../features/maintenance/PMFailureReview';
 import PMFailureReportView from '../features/maintenance/PMFailureReportView';
@@ -99,10 +100,26 @@ const AppRoutes = () => (
           }
         />
         <Route
+          path="/machines/inspection-schedule"
+          element={
+            <PermissionRoute permission="machines.view_status">
+              <MachineInspectionSchedule />
+            </PermissionRoute>
+          }
+        />
+        <Route
           path="/machines/checksheet"
           element={
             <PermissionRoute permission="machines.view_status">
               <DailyChecksheet />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/machines/inspection-history"
+          element={
+            <PermissionRoute permission="machines.view_status">
+              <MachineInspectionHistory />
             </PermissionRoute>
           }
         />
@@ -178,7 +195,7 @@ const AppRoutes = () => (
           path="/pm/checklist"
           element={
             <PermissionRoute permission="pm.view_calendar">
-              <PMChecklist />
+              <PMChecksheet />
             </PermissionRoute>
           }
         />

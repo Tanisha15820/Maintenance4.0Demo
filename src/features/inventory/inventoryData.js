@@ -4,6 +4,14 @@ export const INVENTORY_ROLES = [
   { id: 'Technician', label: 'Technician', userName: 'Rohan Sharma' },
 ];
 
+export const MAIN_CATEGORIES = ['Critical', 'Non-Critical', 'Consumable'];
+
+export const MAIN_CATEGORY_STYLES = {
+  Critical: 'bg-[#eef2ff] text-[#3730a3] border border-[#c7d2fe]',
+  'Non-Critical': 'bg-[#f1f5f9] text-[#334155] border border-[#cbd5e1]',
+  Consumable: 'bg-[#ecfeff] text-[#155e75] border border-[#a5f3fc]',
+};
+
 export const PART_CATEGORIES = [
   'Heating Elements',
   'Hydraulics',
@@ -13,6 +21,21 @@ export const PART_CATEGORIES = [
   'Electrical',
   'Mechanical',
 ];
+
+export const getDefaultMainCategory = (subCategory) => {
+  switch (subCategory) {
+    case 'Heating Elements':
+    case 'Sensors & Controls':
+    case 'Electrical':
+      return 'Critical';
+    case 'Lubrication':
+    case 'Seals & O-Rings':
+    case 'Hydraulics':
+      return 'Consumable';
+    default:
+      return 'Non-Critical';
+  }
+};
 
 export const UNIT_OPTIONS = ['pcs', 'tubes', 'kits', 'sets', 'liters', 'meters'];
 
@@ -45,11 +68,23 @@ export const STAFF_OPTIONS = [
   'Vikram Singh (Engineer)',
 ];
 
-export const getStockStatus = (availableStock, minStockLevel) => {
+export const STOCK_STATUS_VARIANTS = {
+  'In Stock': 'green',
+  'Reorder Required': 'orange',
+  'Critical Stock': 'red',
+  'Out of Stock': 'red',
+};
+
+export const getStockStatus = (availableStock, minStockLevel, reorderLevel) => {
   const qty = Number(availableStock);
   const min = Number(minStockLevel);
+  const reorder =
+    reorderLevel !== undefined && reorderLevel !== null && reorderLevel !== ''
+      ? Number(reorderLevel)
+      : min;
   if (qty <= 0) return 'Out of Stock';
-  if (qty <= min) return 'Low Stock';
+  if (qty <= min) return 'Critical Stock';
+  if (qty <= reorder) return 'Reorder Required';
   return 'In Stock';
 };
 
@@ -57,10 +92,14 @@ export const initialSpareParts = [
   {
     partId: 'SP-101',
     partName: 'Ceramic Barrel Heater Band 240V',
+    mainCategory: 'Critical',
+    subCategory: 'Heating Elements',
     partCategory: 'Heating Elements',
     partNumber: 'SG-HTR-240V-01',
     availableStock: 8,
     minStockLevel: 4,
+    reorderLevel: 6,
+    maxStockLevel: 20,
     unit: 'pcs',
     storageLocation: 'Rack A-01',
     supplier: 'Watlow Industrial India',
@@ -69,10 +108,14 @@ export const initialSpareParts = [
   {
     partId: 'SP-102',
     partName: 'Hydraulic Return Line Filter Element 10µm',
+    mainCategory: 'Consumable',
+    subCategory: 'Hydraulics',
     partCategory: 'Hydraulics',
     partNumber: 'SG-HYD-FLT-10U',
     availableStock: 18,
     minStockLevel: 6,
+    reorderLevel: 10,
+    maxStockLevel: 30,
     unit: 'pcs',
     storageLocation: 'Rack A-03',
     supplier: 'Parker Hannifin India',
@@ -81,10 +124,14 @@ export const initialSpareParts = [
   {
     partId: 'SP-103',
     partName: 'Synthetic High-Temp Toggle Grease Cartridge',
+    mainCategory: 'Consumable',
+    subCategory: 'Lubrication',
     partCategory: 'Lubrication',
     partNumber: 'SG-LUB-TG400',
     availableStock: 4,
     minStockLevel: 5,
+    reorderLevel: 8,
+    maxStockLevel: 20,
     unit: 'tubes',
     storageLocation: 'Rack B-01',
     supplier: 'Kluber Lubrication',
@@ -93,10 +140,14 @@ export const initialSpareParts = [
   {
     partId: 'SP-104',
     partName: 'K-Type Barrel Thermocouple Sensor Probe',
+    mainCategory: 'Critical',
+    subCategory: 'Sensors & Controls',
     partCategory: 'Sensors & Controls',
     partNumber: 'SG-SEN-KTC08',
     availableStock: 9,
     minStockLevel: 4,
+    reorderLevel: 6,
+    maxStockLevel: 18,
     unit: 'pcs',
     storageLocation: 'Rack B-02',
     supplier: 'Omron Automation India',
@@ -105,10 +156,14 @@ export const initialSpareParts = [
   {
     partId: 'SP-105',
     partName: 'Viton Hydraulic Seal & O-Ring Kit',
+    mainCategory: 'Consumable',
+    subCategory: 'Seals & O-Rings',
     partCategory: 'Seals & O-Rings',
     partNumber: 'SG-SEL-VT450',
     availableStock: 5,
-    minStockLevel: 5,
+    minStockLevel: 3,
+    reorderLevel: 6,
+    maxStockLevel: 15,
     unit: 'kits',
     storageLocation: 'Rack C-01',
     supplier: 'SKF Sealing Solutions',
@@ -117,10 +172,14 @@ export const initialSpareParts = [
   {
     partId: 'SP-106',
     partName: 'Proportional Pressure Relief Solenoid Coil 24V',
+    mainCategory: 'Critical',
+    subCategory: 'Electrical',
     partCategory: 'Electrical',
     partNumber: 'SG-ELC-SOL24V',
     availableStock: 0,
     minStockLevel: 2,
+    reorderLevel: 4,
+    maxStockLevel: 10,
     unit: 'pcs',
     storageLocation: 'Rack C-04',
     supplier: 'Bosch Rexroth India',
@@ -129,10 +188,14 @@ export const initialSpareParts = [
   {
     partId: 'SP-107',
     partName: 'Ejector Guide Pin Bush 20mm Hardened',
+    mainCategory: 'Non-Critical',
+    subCategory: 'Mechanical',
     partCategory: 'Mechanical',
     partNumber: 'SG-MEC-EGP20',
     availableStock: 14,
     minStockLevel: 6,
+    reorderLevel: 10,
+    maxStockLevel: 25,
     unit: 'sets',
     storageLocation: 'Rack D-02',
     supplier: 'Misumi India Pvt Ltd',

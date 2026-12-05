@@ -1,6 +1,25 @@
 import { Fragment, useState } from 'react';
-import { Printer, RotateCcw } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  Printer,
+  RotateCcw,
+  ArrowLeft,
+  Save,
+  Send,
+  Lock,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  ShieldCheck,
+  Eye,
+} from 'lucide-react';
 import loginLogo from '../../assets/images/login-logo.png';
+import { useMaintenance } from '../../context/MaintenanceContext';
+import { useMachines } from '../../context/MachineContext';
+import { useAuth } from '../../context/AuthContext';
+import Modal from '../../components/common/Modal';
+import StatusBadge from '../../components/common/StatusBadge';
+import { CHECKLIST_STATUS_VARIANTS } from '../maintenance/pmChecklistData';
 import {
   PM_CHECKSHEET_META,
   PM_MONTHS_TOP,
@@ -11,6 +30,52 @@ import {
   PM_CHECKSHEET_ROWS,
   PM_REVISION_ROWS,
 } from './pmChecksheetData';
+
+const TECHNICIAN_EDITABLE_STATUSES = ['Scheduled', 'In Progress', 'Draft'];
+const CALENDAR_TECH_STORAGE_KEY = 'pm_calendar_test_technician';
+const MONTH_CODES = [
+  'JAN',
+  'FEB',
+  'MAR',
+  'APR',
+  'MAY',
+  'JUN',
+  'JUL',
+  'AUG',
+  'SEP',
+  'OCT',
+  'NOV',
+  'DEC',
+];
+
+const readSessionValue = (key, fallback) => {
+  try {
+    return window.sessionStorage.getItem(key) || fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const getMonthCodeFromDate = (dateStr) => {
+  if (!dateStr || typeof dateStr !== 'string') return '';
+  const parts = dateStr.split('-');
+  const monthIdx = Number(parts[1]) - 1;
+  return MONTH_CODES[monthIdx] || '';
+};
+
+const isNgCellValue = (value) => {
+  const normalized = String(value || '')
+    .trim()
+    .toUpperCase();
+  return (
+    normalized === 'X' ||
+    normalized === 'NG' ||
+    normalized === 'FAIL' ||
+    normalized === 'FAILED' ||
+    normalized === 'NOT OK' ||
+    normalized === 'NOTOK'
+  );
+};
 
 const EMPTY_PM_SHEET = {
   machineNo: '',
@@ -24,6 +89,106 @@ const EMPTY_PM_SHEET = {
   checkedBy: '',
   verifiedBy: '',
   cells: {},
+};
+
+const buildSheetFromPmRecord = (pmRecord, matchedMachine) => {
+  const scheduledTime = pmRecord.pmSchedule?.includes('•')
+    ? pmRecord.pmSchedule.split('•')[1].trim()
+    : '';
+  const base = {
+    ...EMPTY_PM_SHEET,
+    machineNo: `${pmRecord.machineId}${pmRecord.machineName ? ` - ${pmRecord.machineName}` : ''}`,
+    model: matchedMachine?.model || '',
+    dateOfInsp: pmRecord.inspectionDate || pmRecord.scheduledDate || '',
+    inspectedBy: pmRecord.assignedTechnician || '',
+    startTime: scheduledTime,
+    endTime: '',
+    selectedMonth: getMonthCodeFromDate(pmRecord.scheduledDate),
+    otherAbnormalities: pmRecord.finalRemarks || '',
+    checkedBy: pmRecord.assignedTechnician || '',
+    verifiedBy: pmRecord.closedBy || '',
+    cells: {},
+  };
+
+  if (!pmRecord.pmSheetData) return base;
+
+  return {
+    ...base,
+    ...pmRecord.pmSheetData,
+    cells: {
+      ...base.cells,
+      ...(pmRecord.pmSheetData.cells || {}),
+    },
+  };
+};
+
+const detectNgRowsFromSheet = (sheet) => {
+  const cells = sheet.cells || {};
+  const ngRows = [];
+
+  PM_CHECKSHEET_ROWS.forEach((row) => {
+    if (row.isHeaterRow) {
+      if (isNgCellValue(cells['8-top-juge']) || isNgCellValue(cells['8-top-decision'])) {
+        ngRows.push({
+          id: 'pm-row-8-top',
+          task: `${row.no}. ${row.checkpoint} (Tightness & Contact)`,
+          result: 'Fail',
+          paramLabel: 'Observation / Judgement',
+          paramValue: cells['8-top-obs'] || cells['8-top-juge'] || 'X (Not OK)',
+          remarks:
+            cells['8-top-action'] ||
+            sheet.otherAbnormalities ||
+            'Marked Not OK (X) on PM Checksheet.',
+        });
+      }
+      if (isNgCellValue(cells['8-bot-juge']) || isNgCellValue(cells['8-bot-decision'])) {
+        ngRows.push({
+          id: 'pm-row-8-bot',
+          task: `${row.no}. ${row.checkpoint} (Heater Current SSR)`,
+          result: 'Fail',
+          paramLabel: 'Observation / Judgement',
+          paramValue: cells['8-bot-obs'] || cells['8-bot-juge'] || 'X (Not OK)',
+          remarks:
+            cells['8-bot-action'] ||
+            sheet.otherAbnormalities ||
+            'Marked Not OK (X) on PM Checksheet.',
+        });
+      }
+      return;
+    }
+
+    const juge = cells[`${row.no}-juge`];
+    const decision = cells[`${row.no}-decision`];
+    if (isNgCellValue(juge) || isNgCellValue(decision)) {
+      const obs =
+        row.observationType === 'voltage3Phase'
+          ? [
+            cells['3-rs'] ? `RS=${cells['3-rs']}` : '',
+            cells['3-st'] ? `ST=${cells['3-st']}` : '',
+            cells['3-rt'] ? `RT=${cells['3-rt']}` : '',
+          ]
+            .filter(Boolean)
+            .join(', ')
+          : row.observationType === 'voltageNE'
+            ? cells['4-ne']
+              ? `N-E=${cells['4-ne']}`
+              : ''
+            : cells[`${row.no}-obs`] || '';
+      ngRows.push({
+        id: `pm-row-${row.no}`,
+        task: `${row.no}. ${row.checkpoint}`,
+        result: 'Fail',
+        paramLabel: 'Observation / Judgement',
+        paramValue: obs || juge || decision || 'X (Not OK)',
+        remarks:
+          cells[`${row.no}-action`] ||
+          sheet.otherAbnormalities ||
+          'Marked Not OK (X) on PM Checksheet.',
+      });
+    }
+  });
+
+  return ngRows;
 };
 
 const getAreaSpan = (groupKey) => {
@@ -45,20 +210,251 @@ const AREA_START_BY_ROW = {
 };
 
 const PMChecksheet = () => {
-  const [sheet, setSheet] = useState(EMPTY_PM_SHEET);
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const pmIdParam = searchParams.get('pmId');
+
+  const {
+    pmChecklists,
+    updatePmChecklist,
+    submitPmChecklist,
+    closeFailedPmRecord,
+  } = useMaintenance();
+  const { machines } = useMachines();
+  const { activeRole, user } = useAuth();
+
+  const [standaloneSheet, setStandaloneSheet] = useState(EMPTY_PM_SHEET);
+  const [manualResultByPm, setManualResultByPm] = useState({});
+  const [actionBanner, setActionBanner] = useState(null);
+  const [validationError, setValidationError] = useState('');
+  const [isSubmitConfirmOpen, setIsSubmitConfirmOpen] = useState(false);
+  const [isAdminCloseConfirmOpen, setIsAdminCloseConfirmOpen] = useState(false);
+  const [adminRemarksByPm, setAdminRemarksByPm] = useState({});
+
+  const pmRecord = pmIdParam
+    ? pmChecklists.find((c) => c.pmId === pmIdParam) || null
+    : null;
+  const isScheduledPm = Boolean(pmRecord);
+  const matchedMachine = pmRecord
+    ? machines.find((m) => m.id === pmRecord.machineId) || null
+    : null;
+
+  const isTechnician = activeRole === 'Technician';
+  const isAdmin = activeRole === 'Admin';
+
+  const hasExactTechChecklists =
+    isTechnician &&
+    Boolean(user?.name) &&
+    pmChecklists.some((c) => c.assignedTechnician === user.name);
+  const currentTechName = hasExactTechChecklists
+    ? user.name
+    : readSessionValue(CALENDAR_TECH_STORAGE_KEY, 'Suresh Nair');
+
+  const isTechnicianEditable =
+    isScheduledPm &&
+    isTechnician &&
+    (pmRecord.assignedTechnician === currentTechName ||
+      pmRecord.assignedTechnician === user?.name) &&
+    TECHNICIAN_EDITABLE_STATUSES.includes(pmRecord.status);
+
+  const isEditable = isScheduledPm ? isTechnicianEditable : isTechnician;
+
+  const sheet = isScheduledPm
+    ? buildSheetFromPmRecord(pmRecord, matchedMachine)
+    : standaloneSheet;
+
+  const detectedNgRows = isScheduledPm ? detectNgRowsFromSheet(sheet) : [];
+  const manualResult = pmRecord ? manualResultByPm[pmRecord.pmId] || 'Pass' : 'Pass';
+  const effectiveIsFail =
+    detectedNgRows.length > 0 || manualResult === 'Fail';
+
+  const existingFailedItems = pmRecord
+    ? pmRecord.checklistItems.filter((i) => i.result === 'Fail')
+    : [];
+
+  const canAdminClose =
+    isScheduledPm &&
+    isAdmin &&
+    pmRecord.status === 'Failed / Pending Admin Review';
+
+  const showAdminReviewSection =
+    isScheduledPm &&
+    isAdmin &&
+    (pmRecord.status === 'Failed / Pending Admin Review' ||
+      (pmRecord.status === 'Closed' && existingFailedItems.length > 0));
+
+  const currentAdminRemarks = pmRecord
+    ? adminRemarksByPm[pmRecord.pmId] ?? pmRecord.adminRemarks ?? ''
+    : '';
+
+  const persistScheduledSheet = (updater) => {
+    if (!pmRecord || !isTechnicianEditable) return;
+    setValidationError('');
+    updatePmChecklist(pmRecord.pmId, (c) => {
+      const current = buildSheetFromPmRecord(c, matchedMachine);
+      const nextSheet = updater(current);
+      return {
+        ...c,
+        status: c.status === 'Scheduled' ? 'In Progress' : c.status,
+        inspectionDate: nextSheet.dateOfInsp || c.inspectionDate,
+        finalRemarks: nextSheet.otherAbnormalities,
+        pmSheetData: nextSheet,
+      };
+    });
+  };
 
   const setField = (key, value) => {
-    setSheet((prev) => ({ ...prev, [key]: value }));
+    if (!isEditable) return;
+    if (isScheduledPm) {
+      persistScheduledSheet((prev) => ({ ...prev, [key]: value }));
+      return;
+    }
+    setStandaloneSheet((prev) => ({ ...prev, [key]: value }));
   };
 
   const setCellValue = (cellKey, value) => {
-    setSheet((prev) => ({
+    if (!isEditable) return;
+    if (isScheduledPm) {
+      persistScheduledSheet((prev) => ({
+        ...prev,
+        cells: {
+          ...prev.cells,
+          [cellKey]: value,
+        },
+      }));
+      return;
+    }
+    setStandaloneSheet((prev) => ({
       ...prev,
       cells: {
         ...prev.cells,
         [cellKey]: value,
       },
     }));
+  };
+
+  const handleClearSheet = () => {
+    if (!isEditable) return;
+    if (isScheduledPm) {
+      persistScheduledSheet(() =>
+        buildSheetFromPmRecord({ ...pmRecord, pmSheetData: null, finalRemarks: '' }, matchedMachine)
+      );
+      setManualResultByPm((prev) => ({ ...prev, [pmRecord.pmId]: 'Pass' }));
+      setValidationError('');
+      return;
+    }
+    setStandaloneSheet(EMPTY_PM_SHEET);
+  };
+
+  const handleSaveDraft = () => {
+    if (!isScheduledPm || !isTechnicianEditable) return;
+    updatePmChecklist(pmRecord.pmId, (c) => ({
+      ...c,
+      status: 'Draft',
+      inspectionDate: sheet.dateOfInsp || c.inspectionDate,
+      finalRemarks: sheet.otherAbnormalities,
+      pmSheetData: sheet,
+    }));
+    setValidationError('');
+    setActionBanner({
+      tone: 'blue',
+      title: `Draft Saved (${pmRecord.pmId})`,
+      message:
+        'Your PM Maintenance Checksheet entries have been saved as Draft.',
+    });
+  };
+
+  const handleRequestSubmit = () => {
+    if (!isScheduledPm || !isTechnicianEditable) return;
+    if (
+      effectiveIsFail &&
+      detectedNgRows.length === 0 &&
+      !sheet.otherAbnormalities.trim()
+    ) {
+      setValidationError(
+        'Please mark at least one NG/X checkpoint or enter failure details in "Other abnormalities (Remarks if any)" before submitting as Fail.'
+      );
+      return;
+    }
+    setValidationError('');
+    setIsSubmitConfirmOpen(true);
+  };
+
+  const handleConfirmSubmit = () => {
+    if (!isScheduledPm || !isTechnicianEditable || !pmRecord) return;
+
+    let submissionItems = pmRecord.checklistItems.map((item) => ({
+      ...item,
+      result: 'Pass',
+    }));
+
+    if (effectiveIsFail) {
+      if (detectedNgRows.length > 0) {
+        submissionItems = detectedNgRows;
+      } else {
+        submissionItems = [
+          {
+            id: 'pm-sheet-failure',
+            task: 'PM Checksheet Abnormality Reported',
+            result: 'Fail',
+            paramLabel: 'Checksheet Judgement',
+            paramValue: 'X (Not OK)',
+            remarks:
+              sheet.otherAbnormalities.trim() ||
+              'Abnormality reported on PM Maintenance Checksheet.',
+          },
+        ];
+      }
+    }
+
+    const result = submitPmChecklist(pmRecord.pmId, user?.name, {
+      hasFailures: effectiveIsFail,
+      checklistItems: submissionItems,
+      finalRemarks:
+        sheet.otherAbnormalities.trim() ||
+        (effectiveIsFail
+          ? 'PM Checksheet submitted with failed checkpoint(s) for Admin Failure Review.'
+          : 'All PM Maintenance Checksheet points verified OK.'),
+      inspectionDate: sheet.dateOfInsp || pmRecord.scheduledDate,
+      pmSheetData: sheet,
+    });
+
+    setIsSubmitConfirmOpen(false);
+    if (!result) return;
+
+    if (result.hasFailures) {
+      setActionBanner({
+        tone: 'red',
+        title: `${pmRecord.pmId} Submitted — Failed / Pending Admin Review`,
+        message: `${result.failedCount} failed checkpoint${result.failedCount > 1 ? 's' : ''
+          } detected. The PM record has been routed to Admin Failure Review and locked read-only.`,
+      });
+    } else {
+      setActionBanner({
+        tone: 'green',
+        title: `${pmRecord.pmId} Marked as Completed`,
+        message:
+          'PM Maintenance Checksheet passed. The record has been saved to PM History and locked read-only.',
+      });
+    }
+  };
+
+  const handleConfirmAdminClose = () => {
+    if (!canAdminClose || !pmRecord) return;
+    const closed = closeFailedPmRecord(
+      pmRecord.pmId,
+      currentAdminRemarks,
+      `${user?.name || 'Rajesh Kumar'} (Admin)`
+    );
+    setIsAdminCloseConfirmOpen(false);
+    if (closed) {
+      setActionBanner({
+        tone: 'green',
+        title: `${pmRecord.pmId} Closed by Admin`,
+        message:
+          'Admin failure review remarks and closure timestamp have been saved. This failed PM record is now closed in PM History.',
+      });
+    }
   };
 
   const renderStackedArea = (groupKey, rowSpan) => {
@@ -95,78 +491,204 @@ const PMChecksheet = () => {
 
   return (
     <div className="space-y-4">
-      {/* Compact Action Controls */}
-      <div className="flex items-center justify-end gap-2 print:hidden">
-        <button
-          type="button"
-          onClick={() => setSheet(EMPTY_PM_SHEET)}
-          className="h-9 px-3.5 rounded-xl bg-white border border-[#d6deeb] hover:bg-[#f3f6fb] text-[#334155] hover:text-[#0b57d0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Clear Sheet</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="h-9 px-3.5 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-[0_4px_12px_rgba(11,87,208,0.22)] transition-all cursor-pointer"
-        >
-          <Printer className="w-3.5 h-3.5" />
-          <span>Print Checksheet</span>
-        </button>
-      </div>
+      {/* Missing PM Record Guard (when opened with an unknown pmId) */}
+      {pmIdParam && !pmRecord && (
+        <div className="p-4 rounded-2xl bg-[#fff4e5] border border-[#fed7aa] text-[#9a3412] text-xs font-bold flex flex-wrap items-center justify-between gap-3 print:hidden">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-[#ea580c] shrink-0" />
+            <span>
+              Scheduled PM record <strong>{pmIdParam}</strong> was not found. Showing blank PM Checksheet.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/pm/calendar')}
+            className="px-3 py-1.5 rounded-xl bg-white border border-[#fed7aa] text-[#9a3412] hover:bg-[#ffedd5] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to PM Calendar</span>
+          </button>
+        </div>
+      )}
 
-      {/* Exact Printable PM Checksheet Document */}
+      {/* Scheduled PM Workflow Bar (only shown when opened from PM Calendar with a scheduled PM record) */}
+      {isScheduledPm ? (
+        <section className="bg-white rounded-2xl border border-[#edf1f7] p-4 shadow-[0_2px_12px_rgba(15,23,42,0.03)] flex flex-col xl:flex-row xl:items-center justify-between gap-3 print:hidden">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => navigate('/pm/calendar')}
+              className="h-9 px-3 rounded-xl bg-[#f3f6fb] hover:bg-[#e8effa] text-[#334155] hover:text-[#0b57d0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>PM Calendar</span>
+            </button>
+            <span className="px-2.5 py-1 rounded-lg bg-[#eef4ff] text-[#0b57d0] text-xs font-extrabold">
+              {pmRecord.pmId}
+            </span>
+            <StatusBadge
+              status={pmRecord.status}
+              variant={CHECKLIST_STATUS_VARIANTS[pmRecord.status] || 'blue'}
+              showDot
+            />
+            <span className="text-xs font-bold text-[#0f172a]">
+              {pmRecord.machineId} — {pmRecord.machineName}
+            </span>
+            <span className="text-xs font-medium text-[#64748b]">
+              • {pmRecord.scheduledDate} • {pmRecord.frequency} • Tech:{' '}
+              {pmRecord.assignedTechnician}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isTechnicianEditable ? (
+              <>
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#f3f6fb] border border-[#d6deeb]">
+                  <button
+                    type="button"
+                    disabled={detectedNgRows.length > 0}
+                    onClick={() =>
+                      setManualResultByPm((prev) => ({
+                        ...prev,
+                        [pmRecord.pmId]: 'Pass',
+                      }))
+                    }
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors ${!effectiveIsFail
+                      ? 'bg-[#15803d] text-white'
+                      : 'text-[#475569] hover:text-[#0f172a]'
+                      } ${detectedNgRows.length > 0 ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Pass</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setManualResultByPm((prev) => ({
+                        ...prev,
+                        [pmRecord.pmId]: 'Fail',
+                      }))
+                    }
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${effectiveIsFail
+                      ? 'bg-[#dc2626] text-white'
+                      : 'text-[#475569] hover:text-[#0f172a]'
+                      }`}
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    <span>
+                      Fail{detectedNgRows.length > 0 ? ` (${detectedNgRows.length} NG)` : ''}
+                    </span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleClearSheet}
+                  className="h-9 px-3 rounded-xl bg-white border border-[#d6deeb] hover:bg-[#f3f6fb] text-[#334155] hover:text-[#0b57d0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Clear</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveDraft}
+                  className="h-9 px-3.5 rounded-xl bg-white border border-[#d6deeb] hover:bg-[#f8fafc] text-[#334155] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Save Draft</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRequestSubmit}
+                  className="h-9 px-4 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-[0_4px_12px_rgba(11,87,208,0.22)] transition-all cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Submit Checksheet</span>
+                </button>
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#f1f5f9] text-[#475569] text-xs font-bold">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Read-Only</span>
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="h-9 px-3.5 rounded-xl bg-white border border-[#d6deeb] hover:bg-[#f3f6fb] text-[#334155] hover:text-[#0b57d0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Print</span>
+            </button>
+          </div>
+        </section>
+      ) : (
+        /* Standalone Action Controls (Machine Management -> PM Checksheet) */
+        <div className="flex items-center justify-end gap-2 print:hidden">
+          {isEditable ? (
+            <button
+              type="button"
+              onClick={handleClearSheet}
+              className="h-9 px-3.5 rounded-xl bg-white border border-[#d6deeb] hover:bg-[#f3f6fb] text-[#334155] hover:text-[#0b57d0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Clear Sheet</span>
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#f1f5f9] text-[#475569] text-xs font-bold">
+              <Lock className="w-3.5 h-3.5" />
+              <span>Read-Only</span>
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="h-9 px-3.5 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-[0_4px_12px_rgba(11,87,208,0.22)] transition-all cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Print Checksheet</span>
+          </button>
+        </div>
+      )}
+
+      {/* Action Feedback & Validation Banners */}
+      {actionBanner && (
+        <div
+          className={`p-4 rounded-2xl border text-xs flex items-start gap-3 print:hidden ${actionBanner.tone === 'green'
+            ? 'bg-[#e8f8ef] border-[#bbf7d0] text-[#15803d]'
+            : actionBanner.tone === 'red'
+              ? 'bg-[#feeceb] border-[#fecaca] text-[#b91c1c]'
+              : 'bg-[#eef4ff] border-[#bfdbfe] text-[#0b57d0]'
+            }`}
+        >
+          {actionBanner.tone === 'red' ? (
+            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+          ) : (
+            <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
+          )}
+          <div>
+            <p className="font-extrabold">{actionBanner.title}</p>
+            <p className="mt-0.5 font-medium">{actionBanner.message}</p>
+          </div>
+        </div>
+      )}
+
+      {validationError && (
+        <div className="p-4 rounded-2xl bg-[#feeceb] border border-[#fecaca] text-[#b91c1c] text-xs font-bold flex items-center gap-2.5 print:hidden">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{validationError}</span>
+        </div>
+      )}
+
+      {/* Exact Printable PM Checksheet Document (Unified 14-Column Excel Table) */}
       <section className="bg-white rounded-2xl border border-[#e8eef5] shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 sm:p-5 overflow-x-auto">
-        <div className="min-w-[1280px] text-[#000000] select-none">
-          {/* Top Document Title & Doc Control Block */}
-          <table className="w-full border-collapse border border-[#1e293b] text-xs">
-            <tbody>
-              <tr>
-                <td
-                  rowSpan={3}
-                  className="w-16 border border-[#1e293b] p-1.5 text-center align-middle bg-white"
-                >
-                  <img
-                    src={loginLogo}
-                    alt="Sanko Gosei"
-                    className="w-10 h-10 object-contain mx-auto mix-blend-multiply"
-                  />
-                </td>
-                <td
-                  rowSpan={3}
-                  className="border border-[#1e293b] px-4 py-1.5 text-center align-middle"
-                >
-                  <h2 className="text-base font-extrabold tracking-wide text-[#000000]">
-                    {PM_CHECKSHEET_META.companyName}
-                  </h2>
-                </td>
-                <td className="w-60 border border-[#1e293b] px-2 py-0.5 text-[10.5px] font-medium">
-                  Doc. No.- {PM_CHECKSHEET_META.docNo}
-                </td>
-              </tr>
-              <tr>
-                <td className="border border-[#1e293b] px-2 py-0.5 text-[10.5px] font-medium">
-                  Rev. No.-{PM_CHECKSHEET_META.revNo}
-                </td>
-              </tr>
-              <tr>
-                <td className="border border-[#1e293b] px-2 py-0.5 text-[10.5px] font-medium">
-                  Rev. Date -{PM_CHECKSHEET_META.revDate}
-                </td>
-              </tr>
-              <tr>
-                <td
-                  colSpan={3}
-                  className="border border-[#1e293b] px-2 py-1 text-center text-[11px] font-medium"
-                >
-                  {PM_CHECKSHEET_META.subtitle}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-
-          {/* Machine Info, Inspection Timing, Months, Symbol of Judgement & Main Checksheet Table */}
-          <table className="w-full table-fixed border-collapse border-x border-b border-[#1e293b] text-[10.5px]">
+        <fieldset
+          disabled={!isEditable}
+          className="w-full min-w-[1328px] text-[#000000] select-none border-0 p-0 m-0"
+        >
+          {/* Unified Header, Machine Info, Main Checksheet & Footer Table */}
+          <table className="w-full min-w-[1328px] table-fixed border-collapse border border-[#1e293b] text-[10.5px]">
             <colgroup>
               <col className="w-10" />
               <col className="w-9" />
@@ -184,6 +706,46 @@ const PMChecksheet = () => {
               <col className="w-32" />
             </colgroup>
             <thead>
+              {/* Row 1: Company Logo, Company Name & Document Control */}
+              <tr className="bg-white text-[#000000]">
+                <td
+                  colSpan={2}
+                  className="border border-[#1e293b] p-1.5 text-center align-middle bg-white"
+                >
+                  <img
+                    src={loginLogo}
+                    alt="Sanko Gosei"
+                    className="w-10 h-10 object-contain mx-auto mix-blend-multiply"
+                  />
+                </td>
+                <td
+                  colSpan={10}
+                  className="border border-[#1e293b] px-4 py-2 text-center align-middle"
+                >
+                  <h2 className="text-base font-extrabold tracking-wide text-[#000000]">
+                    {PM_CHECKSHEET_META.companyName}
+                  </h2>
+                </td>
+                <td
+                  colSpan={2}
+                  className="border border-[#1e293b] px-2.5 py-1 text-[10.5px] font-medium leading-snug align-middle"
+                >
+                  <div>Doc. No.- {PM_CHECKSHEET_META.docNo}</div>
+                  <div>Rev. No.-{PM_CHECKSHEET_META.revNo}</div>
+                  <div>Rev. Date -{PM_CHECKSHEET_META.revDate}</div>
+                </td>
+              </tr>
+
+              {/* Row 2: Document Subtitle */}
+              <tr className="bg-white text-[#000000]">
+                <td
+                  colSpan={14}
+                  className="border border-[#1e293b] px-2 py-1 text-center text-[11px] font-medium"
+                >
+                  {PM_CHECKSHEET_META.subtitle}
+                </td>
+              </tr>
+
               <tr className="bg-white text-[#000000]">
                 <td colSpan={3} className="border border-[#1e293b] p-0">
                   <div className="flex h-7">
@@ -239,11 +801,13 @@ const PMChecksheet = () => {
                     onClick={() =>
                       setField('selectedMonth', sheet.selectedMonth === m ? '' : m)
                     }
-                    className={`border border-[#1e293b] px-1 py-1 text-center align-middle font-medium cursor-pointer transition-colors ${
-                      sheet.selectedMonth === m
+                    className={`border border-[#1e293b] px-1 py-1 text-center align-middle font-medium transition-colors ${isEditable ? 'cursor-pointer' : ''
+                      } ${sheet.selectedMonth === m
                         ? 'bg-[#eef4ff] font-bold text-[#0b57d0]'
-                        : 'hover:bg-[#f8fafc]'
-                    }`}
+                        : isEditable
+                          ? 'hover:bg-[#f8fafc]'
+                          : ''
+                      }`}
                   >
                     {m}
                   </td>
@@ -298,11 +862,13 @@ const PMChecksheet = () => {
                     onClick={() =>
                       setField('selectedMonth', sheet.selectedMonth === m ? '' : m)
                     }
-                    className={`border border-[#1e293b] px-1 py-1 text-center align-middle font-medium cursor-pointer transition-colors ${
-                      sheet.selectedMonth === m
+                    className={`border border-[#1e293b] px-1 py-1 text-center align-middle font-medium transition-colors ${isEditable ? 'cursor-pointer' : ''
+                      } ${sheet.selectedMonth === m
                         ? 'bg-[#eef4ff] font-bold text-[#0b57d0]'
-                        : 'hover:bg-[#f8fafc]'
-                    }`}
+                        : isEditable
+                          ? 'hover:bg-[#f8fafc]'
+                          : ''
+                      }`}
                   >
                     {m}
                   </td>
@@ -438,19 +1004,17 @@ const PMChecksheet = () => {
                               {PM_HEATER_SSR_LEFT.map((h, idx) => (
                                 <tr
                                   key={h.ssrNo}
-                                  className={`h-5 ${
-                                    idx < PM_HEATER_SSR_LEFT.length - 1
-                                      ? 'border-b border-[#1e293b]'
-                                      : ''
-                                  }`}
+                                  className={`h-5 ${idx < PM_HEATER_SSR_LEFT.length - 1
+                                    ? 'border-b border-[#1e293b]'
+                                    : ''
+                                    }`}
                                 >
                                   <td className="px-1 py-0.5 text-left font-normal">
                                     {h.ssrNo}
                                   </td>
                                   <td
-                                    className={`px-1 py-0.5 text-center ${
-                                      idx < 2 ? 'border-r border-[#1e293b]' : ''
-                                    }`}
+                                    className={`px-1 py-0.5 text-center ${idx < 2 ? 'border-r border-[#1e293b]' : ''
+                                      }`}
                                   >
                                     {h.spec}
                                   </td>
@@ -570,9 +1134,8 @@ const PMChecksheet = () => {
                 return (
                   <tr key={row.no} className="bg-white">
                     <td
-                      className={`border border-[#1e293b] px-1 py-1.5 text-center font-medium ${
-                        row.no === '1.1' ? 'text-right align-bottom' : 'align-middle'
-                      }`}
+                      className={`border border-[#1e293b] px-1 py-1.5 text-center font-medium ${row.no === '1.1' ? 'text-right align-bottom' : 'align-middle'
+                        }`}
                     >
                       {renderRowNumber(row)}
                     </td>
@@ -747,21 +1310,9 @@ const PMChecksheet = () => {
                   />
                 </td>
               </tr>
-            </tbody>
-          </table>
-
-          {/* Bottom Legend, Frequency Key, Revision Table & Sign-off Section */}
-          <table className="w-full table-fixed border-collapse border-x border-b border-[#1e293b] text-[10.5px]">
-            <colgroup>
-              <col className="w-20" />
-              <col />
-              <col className="w-40" />
-              <col className="w-48" />
-            </colgroup>
-            <tbody>
-              {/* Online PM Legend & Frequency Key Row */}
-              <tr className="bg-white">
-                <td colSpan={2} className="border border-[#1e293b] px-3 py-1.5">
+              {/* Online PM Legend, Frequency Key & Symbol of Judgement Row */}
+              <tr className="bg-white border-t-2 border-t-[#1e293b]">
+                <td colSpan={5} className="border border-[#1e293b] px-3 py-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="inline-flex items-center gap-2">
                       <span className="inline-block w-6 h-5 rounded-full border border-[#3b82f6]" />
@@ -773,41 +1324,62 @@ const PMChecksheet = () => {
                     </div>
                   </div>
                 </td>
-                <td className="border border-[#1e293b] px-2 py-1.5 text-center font-medium">
+                <td
+                  colSpan={2}
+                  className="border border-[#1e293b] px-2 py-1.5 text-center font-medium whitespace-nowrap"
+                >
                   SYMBOL OF JUDGEMENT
                 </td>
-                <td className="border border-[#1e293b] px-2 py-1.5 text-center font-medium">
-                  ✓ - OK &nbsp; X - Not OK
+                <td
+                  colSpan={7}
+                  className="border border-[#1e293b] px-3 py-1.5 text-left font-medium"
+                >
+                  ✓ - OK &nbsp;&nbsp; X - Not OK
                 </td>
               </tr>
 
               {/* Revision Header Row */}
               <tr className="bg-white text-center font-bold text-xs">
-                <td className="border border-[#1e293b] px-1.5 py-2">Rev. No.</td>
-                <td className="border border-[#1e293b] px-2 py-2">Revision Detail</td>
-                <td className="border border-[#1e293b] px-2 py-2">Rev. Date</td>
-                <td className="border border-[#1e293b] px-2 py-2" />
+                <td colSpan={2} className="border border-[#1e293b] px-1.5 py-2">
+                  Rev. No.
+                </td>
+                <td colSpan={8} className="border border-[#1e293b] px-2 py-2">
+                  Revision Detail
+                </td>
+                <td colSpan={2} className="border border-[#1e293b] px-2 py-2">
+                  Rev. Date
+                </td>
+                <td colSpan={2} className="border border-[#1e293b] px-2 py-2" />
               </tr>
 
               {/* Revision History Rows 1-3 */}
               {PM_REVISION_ROWS.map((rev) => (
                 <tr key={rev.revNo} className="bg-white">
-                  <td className="border border-[#1e293b] px-1.5 py-2 text-center font-medium">
+                  <td
+                    colSpan={2}
+                    className="border border-[#1e293b] px-1.5 py-2 text-center font-medium"
+                  >
                     {rev.revNo}
                   </td>
-                  <td className="border border-[#1e293b] px-2.5 py-2 leading-snug">
+                  <td
+                    colSpan={8}
+                    className="border border-[#1e293b] px-2.5 py-2 leading-snug"
+                  >
                     {rev.detail}
                   </td>
-                  <td className="border border-[#1e293b] px-2 py-2 text-center">
+                  <td
+                    colSpan={2}
+                    className="border border-[#1e293b] px-2 py-2 text-center"
+                  >
                     {rev.revDate}
                   </td>
-                  <td className="border border-[#1e293b] px-2 py-2" />
+                  <td colSpan={2} className="border border-[#1e293b] px-2 py-2" />
                 </tr>
               ))}
 
               {/* Checked By / Verified By Footer Row */}
               <tr className="bg-white">
-                <td colSpan={2} className="border border-[#1e293b] px-2.5 py-2">
+                <td colSpan={8} className="border border-[#1e293b] px-2.5 py-2">
                   <div className="flex items-center gap-2 text-xs font-medium">
                     <span className="shrink-0">Checked By :</span>
                     <input
@@ -819,7 +1391,7 @@ const PMChecksheet = () => {
                     />
                   </div>
                 </td>
-                <td colSpan={2} className="border border-[#1e293b] px-2.5 py-2">
+                <td colSpan={6} className="border border-[#1e293b] px-2.5 py-2">
                   <div className="flex items-center gap-2 text-xs font-medium">
                     <span className="shrink-0">Verified By :</span>
                     <input
@@ -834,8 +1406,232 @@ const PMChecksheet = () => {
               </tr>
             </tbody>
           </table>
-        </div>
+        </fieldset>
       </section>
+
+      {/* Separate Admin Failure Review & Closure Section (Admin only, never mixed with Technician checksheet inputs) */}
+      {showAdminReviewSection && (
+        <section className="bg-white rounded-2xl border border-[#edf1f7] shadow-[0_2px_12px_rgba(15,23,42,0.03)] p-6 space-y-4 text-xs print:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f1f5f9] pb-3">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[#0b57d0]" />
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-[#0f172a]">
+                  Admin Failure Review &amp; Closure
+                </h3>
+                <p className="text-[11px] font-medium text-[#64748b]">
+                  Technician PM Checksheet above is locked read-only. Inspect failure details below and close this failed PM record.
+                </p>
+              </div>
+            </div>
+            <StatusBadge
+              status={
+                pmRecord.status === 'Closed' ? 'Closed' : 'Pending Admin Review'
+              }
+              variant={pmRecord.status === 'Closed' ? 'green' : 'red'}
+              showDot
+            />
+          </div>
+
+          {existingFailedItems.length > 0 && (
+            <div className="p-4 rounded-xl bg-[#feeceb] border border-[#fecaca] space-y-1.5">
+              <p className="font-extrabold text-[#991b1b] flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-[#dc2626]" />
+                <span>
+                  Failed Inspection Points ({existingFailedItems.length})
+                </span>
+              </p>
+              <ul className="space-y-1 text-[#b91c1c]">
+                {existingFailedItems.map((fi, idx) => (
+                  <li key={fi.id || idx} className="font-semibold">
+                    • {fi.task} — <strong>{fi.paramValue}</strong> ({fi.remarks})
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {pmRecord.status === 'Closed' ? (
+            <div className="space-y-3">
+              <div className="p-4 rounded-xl bg-[#e8f8ef] border border-[#bbf7d0] grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <p className="text-[#15803d] font-medium">Closed By</p>
+                  <p className="font-extrabold text-[#0f172a] mt-0.5">
+                    {pmRecord.closedBy || 'Rajesh Kumar (Admin)'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[#15803d] font-medium">Closure Date &amp; Time</p>
+                  <p className="font-extrabold text-[#0f172a] mt-0.5">
+                    {pmRecord.closedAt || '—'}
+                  </p>
+                </div>
+              </div>
+              <div>
+                <p className="font-bold text-[#334155] mb-1">Admin Review Remarks</p>
+                <p className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#edf1f7] text-[#334155] leading-relaxed">
+                  {pmRecord.adminRemarks || '—'}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div>
+                <label className="block font-bold text-[#334155] mb-1.5">
+                  Admin Review Remarks
+                </label>
+                <textarea
+                  rows={3}
+                  value={currentAdminRemarks}
+                  onChange={(e) =>
+                    setAdminRemarksByPm((prev) => ({
+                      ...prev,
+                      [pmRecord.pmId]: e.target.value,
+                    }))
+                  }
+                  placeholder="Enter corrective action verification, spare replacement notes, or closure remarks..."
+                  className="w-full p-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl text-[#0f172a] focus:outline-none focus:border-[#0b57d0]"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate(
+                      `/pm/failure-review/report?pmId=${encodeURIComponent(
+                        pmRecord.pmId
+                      )}`
+                    )
+                  }
+                  className="h-10 px-4 rounded-xl border border-[#d6deeb] bg-white hover:bg-[#f8fafc] text-[#334155] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Open Full Failure Report</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsAdminCloseConfirmOpen(true)}
+                  className="h-10 px-6 rounded-xl bg-[#15803d] hover:bg-[#166534] text-white text-xs font-bold shadow-[0_6px_16px_rgba(21,128,61,0.22)] inline-flex items-center gap-2 transition-all cursor-pointer"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Close PM Failure Record</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Technician Submit Confirmation Modal */}
+      <Modal
+        isOpen={isTechnicianEditable && isSubmitConfirmOpen}
+        onClose={() => setIsSubmitConfirmOpen(false)}
+        title="Confirm PM Checksheet Submission"
+        subtitle={
+          pmRecord
+            ? `${pmRecord.pmId} • ${pmRecord.machineId} (${pmRecord.machineName})`
+            : ''
+        }
+      >
+        {pmRecord && (
+          <div className="p-6 space-y-4 text-xs">
+            {effectiveIsFail ? (
+              <div className="p-4 rounded-xl bg-[#feeceb] border border-[#fecaca] text-[#991b1b] space-y-1.5">
+                <p className="font-extrabold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-[#dc2626]" />
+                  <span>
+                    PM Checksheet Marked Fail — Routing to Admin Failure Review
+                  </span>
+                </p>
+                <p className="text-[#b91c1c]">
+                  Status will be set to <strong>Failed / Pending Admin Review</strong>{' '}
+                  and submitted for Admin Failure Review. You will not be able to edit
+                  this checksheet after submission.
+                </p>
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-[#e8f8ef] border border-[#bbf7d0] text-[#15803d] space-y-1.5">
+                <p className="font-extrabold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-[#16a34a]" />
+                  <span>PM Checksheet Passed — Mark Completed</span>
+                </p>
+                <p>
+                  Status will be set to <strong>Completed</strong>, saved to{' '}
+                  <strong>PM History</strong>, and locked read-only.
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#f1f5f9]">
+              <button
+                type="button"
+                onClick={() => setIsSubmitConfirmOpen(false)}
+                className="px-4 py-2 rounded-xl border border-[#d6deeb] font-bold text-[#475569] hover:bg-[#f8fafc] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSubmit}
+                className={`px-5 py-2 rounded-xl text-white font-bold cursor-pointer ${effectiveIsFail
+                  ? 'bg-[#dc2626] hover:bg-[#b91c1c]'
+                  : 'bg-[#15803d] hover:bg-[#166534]'
+                  }`}
+              >
+                {effectiveIsFail ? 'Submit & Send to Admin' : 'Confirm & Complete PM'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Admin Closure Confirmation Modal */}
+      <Modal
+        isOpen={canAdminClose && isAdminCloseConfirmOpen}
+        onClose={() => setIsAdminCloseConfirmOpen(false)}
+        title="Confirm PM Failure Closure"
+        subtitle={
+          pmRecord
+            ? `${pmRecord.pmId} • ${pmRecord.machineId} (${pmRecord.machineName})`
+            : ''
+        }
+      >
+        {pmRecord && (
+          <div className="p-6 space-y-4 text-xs">
+            <div className="p-4 rounded-xl bg-[#fff4e5] border border-[#fed7aa] text-[#9a3412] flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-[#ea580c] shrink-0 mt-0.5" />
+              <div>
+                <p className="font-extrabold">
+                  Are you sure you want to close this failed PM record?
+                </p>
+                <p className="mt-1 text-[#c2410c]">
+                  The status will change to <strong>Closed</strong>, your review remarks
+                  and closure timestamp will be saved, and the record will remain
+                  archived in PM History.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#f1f5f9]">
+              <button
+                type="button"
+                onClick={() => setIsAdminCloseConfirmOpen(false)}
+                className="px-4 py-2 rounded-xl border border-[#d6deeb] font-bold text-[#475569] hover:bg-[#f8fafc] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmAdminClose}
+                className="px-5 py-2 rounded-xl bg-[#15803d] hover:bg-[#166534] text-white font-bold cursor-pointer"
+              >
+                Confirm &amp; Close
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };
