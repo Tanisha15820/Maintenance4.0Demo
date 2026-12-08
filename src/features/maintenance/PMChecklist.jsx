@@ -23,7 +23,7 @@ import { useMaintenance } from '../../context/MaintenanceContext';
 import { useAuth } from '../../context/AuthContext';
 import Modal from '../../components/common/Modal';
 import StatusBadge from '../../components/common/StatusBadge';
-import sankoLogo from '../../assets/images/sanko-logo.png';
+import appLogo from '../../assets/images/sarvagya-logo.png';
 import { PM_ROLES, CHECKLIST_STATUS_VARIANTS } from './pmChecklistData';
 
 const TECHNICIAN_EDITABLE_STATUSES = ['Scheduled', 'In Progress', 'Draft'];
@@ -378,9 +378,9 @@ const PMChecklist = () => {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <img
-                      src={sankoLogo}
-                      alt="Sanko Gosei"
-                      className="h-9 object-contain mix-blend-multiply"
+                      src={appLogo}
+                      alt="Maintenance 4.0 Logo"
+                      className="h-9 w-9 object-contain"
                     />
                     <div>
                       <div className="flex flex-wrap items-center gap-2">

@@ -6,7 +6,7 @@ import {
 import { initialPmHistoryRecords } from '../features/maintenance/pmHistoryData';
 import { loadFromStorage, saveToStorage } from '../utils/storage';
 
-const PM_CHECKLISTS_STORAGE_KEY = 'sanko_gosei_pm_checklists_v1';
+const PM_CHECKLISTS_STORAGE_KEY = 'maint_portal_pm_checklists_v1';
 
 const MaintenanceContext = createContext(null);
 

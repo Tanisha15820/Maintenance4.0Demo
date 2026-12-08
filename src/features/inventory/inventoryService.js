@@ -1,6 +1,6 @@
 import { loadFromStorage, saveToStorage } from '../../utils/storage';
 
-export const SPARE_PARTS_STORAGE_KEY = 'sanko_gosei_spare_parts_v1';
+export const SPARE_PARTS_STORAGE_KEY = 'maint_portal_spare_parts_v1';
 
 export const initialSpareParts = [
   {

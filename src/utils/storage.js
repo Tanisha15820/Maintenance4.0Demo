@@ -1,10 +1,10 @@
 // Safe browser storage helpers used across feature services, hooks, and authentication
 
-export const AUTH_TOKEN_KEY = 'sanko_auth_token';
+export const AUTH_TOKEN_KEY = 'maint_auth_token';
 
 const LEGACY_AUTH_KEYS = [
-  'sanko_gosei_auth_user_v1',
-  'sanko_gosei_logged_out_v1',
+  'maint_portal_auth_user_v1',
+  'maint_portal_logged_out_v1',
 ];
 
 export const loadFromStorage = (key, fallback) => {

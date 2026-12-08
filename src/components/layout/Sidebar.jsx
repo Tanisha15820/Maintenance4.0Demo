@@ -24,8 +24,7 @@ import {
   LogOut,
   X,
 } from 'lucide-react';
-import sankoLogo from '../../assets/images/sanko-logo.png';
-import loginLogo from '../../assets/images/login-logo.png';
+import appLogo from '../../assets/images/sarvagya-logo.png';
 import { useAuth } from '../../context/AuthContext';
 
 const mainMenus = [
@@ -232,12 +231,20 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen })
             }`}
         >
           {!isCollapsed ? (
-            <div className="flex items-center overflow-hidden flex-1">
+            <div className="flex items-center gap-2.5 overflow-hidden flex-1">
               <img
-                src={sankoLogo}
-                alt="Sanko Gosei Ltd."
-                className="h-14 w-full max-w-[215px] object-contain object-left mix-blend-multiply"
+                src={appLogo}
+                alt="Maintenance 4.0 Logo"
+                className="h-11 w-11 object-contain shrink-0"
               />
+              <div className="min-w-0">
+                <p className="text-sm font-extrabold text-[#0f172a] tracking-tight truncate">
+                  Maintenance 4.0
+                </p>
+                <p className="text-[10.5px] font-semibold text-[#64748b] truncate">
+                  Plant Operations
+                </p>
+              </div>
             </div>
           ) : (
             <button
@@ -247,9 +254,9 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen })
               className="flex items-center justify-center cursor-pointer"
             >
               <img
-                src={loginLogo}
-                alt="Sanko Gosei"
-                className="w-11 h-11 object-contain mix-blend-multiply"
+                src={appLogo}
+                alt="Maintenance 4.0 Logo"
+                className="w-10 h-10 object-contain"
               />
             </button>
           )}

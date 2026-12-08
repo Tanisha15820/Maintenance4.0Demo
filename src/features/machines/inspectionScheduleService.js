@@ -2,7 +2,7 @@ import { loadFromStorage, saveToStorage } from '../../utils/storage';
 import { formatIsoDate } from './checksheetService';
 
 export const MACHINE_INSPECTION_SCHEDULES_STORAGE_KEY =
-  'sanko_gosei_inspection_schedules_v1';
+  'maint_portal_inspection_schedules_v1';
 
 export const INSPECTION_FREQUENCIES = ['Daily', 'Weekly', 'Monthly'];
 

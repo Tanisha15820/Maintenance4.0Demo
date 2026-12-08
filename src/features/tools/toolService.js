@@ -1,6 +1,6 @@
 import { loadFromStorage, saveToStorage } from '../../utils/storage';
 
-export const TOOLS_STORAGE_KEY = 'sanko_gosei_tools_v1';
+export const TOOLS_STORAGE_KEY = 'maint_portal_tools_v1';
 
 export const initialTools = [
   {

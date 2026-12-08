@@ -739,7 +739,7 @@ const UserManagement = () => {
                 onChange={(e) =>
                   setFormData({ ...formData, email: e.target.value })
                 }
-                placeholder="name@sankogosei.com"
+                placeholder="name@company.com"
                 className="w-full h-10 px-3 bg-[#f8fafc] border border-[#d6deeb] rounded-xl font-semibold text-[#0f172a] disabled:opacity-60 focus:outline-none focus:border-[#0b57d0]"
               />
             </div>

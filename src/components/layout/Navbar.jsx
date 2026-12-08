@@ -31,15 +31,23 @@ const pageTitles = {
   '/admin/roles': 'Roles & Permissions',
 };
 
+const ROLE_VIEW_OPTIONS = [
+  'Admin',
+  'Engineer',
+  'Technician',
+  'Production Engineer',
+];
+
 const Navbar = ({ onOpenMobileSidebar }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, activeRole, switchRole, logout } = useAuth();
 
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const profileRef = useRef(null);
 
   const currentTitle = pageTitles[location.pathname] || 'Dashboard';
+  const currentRole = activeRole || user?.role || 'Admin';
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -92,17 +100,17 @@ const Navbar = ({ onOpenMobileSidebar }) => {
                 {user?.name || ''}
               </span>
               <span className="text-[11px] font-medium text-[#64748b] leading-tight mt-0.5">
-                {user?.role || ''}
+                {currentRole}
               </span>
             </div>
             <ChevronDown className="w-4 h-4 text-[#64748b] ml-0.5" />
           </button>
 
           {isProfileOpen && (
-            <div className="absolute right-0 mt-3 w-60 bg-white rounded-2xl shadow-[0_20px_50px_rgba(15,23,42,0.12)] border border-[#edf1f7] overflow-hidden z-50">
+            <div className="absolute right-0 mt-3 w-64 bg-white rounded-2xl shadow-[0_20px_50px_rgba(15,23,42,0.12)] border border-[#edf1f7] overflow-hidden z-50">
               <div className="p-4 bg-[#f8fafc] border-b border-[#edf1f7]">
                 <p className="text-sm font-bold text-[#0f172a]">{user?.name || ''}</p>
-                <p className="text-xs text-[#64748b]">
+                <p className="text-xs text-[#64748b] truncate">
                   {user?.email || user?.employeeCode || ''}
                 </p>
                 {user?.plant && (
@@ -110,6 +118,33 @@ const Navbar = ({ onOpenMobileSidebar }) => {
                     {user.plant}
                   </span>
                 )}
+              </div>
+
+              <div className="p-3 border-b border-[#edf1f7]">
+                <p className="text-[10.5px] font-bold uppercase tracking-wider text-[#94a3b8] mb-2 px-0.5">
+                  Switch Role View
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ROLE_VIEW_OPTIONS.map((roleOption) => {
+                    const isActive =
+                      currentRole.toLowerCase() === roleOption.toLowerCase();
+                    return (
+                      <button
+                        key={roleOption}
+                        type="button"
+                        title={roleOption}
+                        onClick={() => switchRole(roleOption)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold text-left truncate transition-all cursor-pointer ${
+                          isActive
+                            ? 'bg-[#0b57d0] text-white shadow-[0_4px_12px_rgba(11,87,208,0.22)]'
+                            : 'bg-[#f8fafc] text-[#334155] hover:bg-[#eff4ff] hover:text-[#0b57d0]'
+                        }`}
+                      >
+                        {roleOption}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="p-1.5 space-y-0.5">

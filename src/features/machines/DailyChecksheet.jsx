@@ -10,7 +10,7 @@ import {
   XCircle,
   History,
 } from 'lucide-react';
-import loginLogo from '../../assets/images/login-logo.png';
+import appLogo from '../../assets/images/sarvagya-logo.png';
 import { useMachines } from '../../context/MachineContext';
 import { useAuth } from '../../context/AuthContext';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -603,9 +603,9 @@ const DailyChecksheet = () => {
                   className="w-16 border border-[#1e293b] p-1.5 text-center align-middle bg-white"
                 >
                   <img
-                    src={loginLogo}
-                    alt="Sanko Gosei"
-                    className="w-10 h-10 object-contain mx-auto mix-blend-multiply"
+                    src={appLogo}
+                    alt="Maintenance 4.0 Logo"
+                    className="w-10 h-10 object-contain mx-auto"
                   />
                 </td>
                 <td

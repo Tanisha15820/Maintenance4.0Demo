@@ -36,9 +36,9 @@ import {
 } from './inventoryData';
 
 const TODAY_DATE = '2026-11-24';
-const SPARE_PARTS_STORAGE_KEY = 'sanko_gosei_spare_parts_v2';
-const STOCK_TXNS_STORAGE_KEY = 'sanko_gosei_stock_txns_v2';
-const REORDER_ALERTS_STORAGE_KEY = 'sanko_gosei_reorder_alerts_v1';
+const SPARE_PARTS_STORAGE_KEY = 'maint_portal_spare_parts_v2';
+const STOCK_TXNS_STORAGE_KEY = 'maint_portal_stock_txns_v2';
+const REORDER_ALERTS_STORAGE_KEY = 'maint_portal_reorder_alerts_v1';
 const REMIND_LATER_MS = 30 * 60 * 1000; // 30 minutes
 const getCurrentTimestampMs = () => Date.now();
 

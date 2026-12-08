@@ -1,6 +1,6 @@
 import { loadFromStorage, saveToStorage } from '../../utils/storage';
 
-export const BREAKDOWNS_STORAGE_KEY = 'sanko_gosei_breakdowns_v1';
+export const BREAKDOWNS_STORAGE_KEY = 'maint_portal_breakdowns_v1';
 
 export const initialBreakdowns = [
   {

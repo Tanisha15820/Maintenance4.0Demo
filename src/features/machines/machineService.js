@@ -1,6 +1,6 @@
 import { loadFromStorage, saveToStorage } from '../../utils/storage';
 
-export const MACHINES_STORAGE_KEY = 'sanko_gosei_machines_v5';
+export const MACHINES_STORAGE_KEY = 'maint_portal_machines_v5';
 
 export const EQUIPMENT_TYPES = ['Injection Moulding Machine', 'Twin Loader', 'Hot Air Dryer'];
 export const MACHINE_STATUSES = ['Running', 'Under Breakdown', 'Under Scheduled PM', 'Idle'];

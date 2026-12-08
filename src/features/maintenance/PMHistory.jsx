@@ -14,7 +14,7 @@ import StatusBadge from '../../components/common/StatusBadge';
 import SearchInput from '../../components/common/SearchInput';
 import TablePagination from '../../components/common/TablePagination';
 import { usePagination } from '../../hooks/usePagination';
-import sankoLogo from '../../assets/images/sanko-logo.png';
+import appLogo from '../../assets/images/sarvagya-logo.png';
 
 const HISTORY_ROLES = ['Admin', 'Engineer', 'Technician'];
 
@@ -439,9 +439,9 @@ const PMHistory = () => {
           selectedRecord && (
             <div className="flex flex-wrap items-center gap-2.5">
               <img
-                src={sankoLogo}
-                alt="Sanko Gosei"
-                className="h-7 object-contain mix-blend-multiply"
+                src={appLogo}
+                alt="Maintenance 4.0 Logo"
+                className="h-7 w-7 object-contain"
               />
               <span className="px-2.5 py-1 rounded-lg bg-[#eef4ff] text-[#0b57d0] text-xs font-extrabold">
                 {selectedRecord.pmId}

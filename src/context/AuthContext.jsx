@@ -3,7 +3,7 @@ import {
   authService,
   clearToken,
   getMe,
-  getToken,
+  hasStoredSession,
 } from '../features/auth/authService';
 
 const AuthContext = createContext(null);
@@ -27,19 +27,19 @@ const getInitials = (fullName, employeeCode) => {
   return 'U';
 };
 
-// Keep all backend user fields intact while adding UI display aliases used across pages
-const normalizeUser = (backendUser, backendRole) => {
-  if (!backendUser) return null;
+// Normalize user fields and attach UI display aliases used across pages
+const normalizeUser = (userRecord, roleRecord) => {
+  if (!userRecord) return null;
 
-  const roleName = backendRole?.roleName || backendUser.roleName || '';
-  const fullName = backendUser.fullName || '';
+  const roleName = roleRecord?.roleName || userRecord.roleName || '';
+  const fullName = userRecord.fullName || '';
 
   return {
-    ...backendUser,
-    name: fullName || backendUser.employeeCode || '',
-    initials: getInitials(fullName, backendUser.employeeCode),
+    ...userRecord,
+    name: fullName || userRecord.employeeCode || '',
+    initials: getInitials(fullName, userRecord.employeeCode),
     role: roleName,
-    plant: backendUser.plant || backendUser.department || '',
+    plant: userRecord.plant || userRecord.department || '',
   };
 };
 
@@ -48,7 +48,7 @@ export const AuthProvider = ({ children }) => {
   const [role, setRole] = useState(null);
   const [permissions, setPermissions] = useState([]);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [isLoading, setIsLoading] = useState(() => Boolean(getToken()));
+  const [isLoading, setIsLoading] = useState(() => hasStoredSession());
 
   const resetAuthState = useCallback(() => {
     setUser(null);
@@ -70,11 +70,9 @@ export const AuthProvider = ({ children }) => {
     setIsAuthenticated(Boolean(nextUser));
   }, []);
 
-  // Restore session from saved JWT on initial application load
+  // Restore session from localStorage on initial application load
   useEffect(() => {
-    const token = getToken();
-
-    if (!token) {
+    if (!hasStoredSession()) {
       return undefined;
     }
 
@@ -105,28 +103,43 @@ export const AuthProvider = ({ children }) => {
     };
   }, [applyAuthPayload, resetAuthState]);
 
-  // Authenticate employee via backend and update context only on success
-  const login = async (employeeCodeOrCredentials, passwordArg, rememberMeArg = false) => {
+  const login = async (
+    identifierOrCredentials,
+    passwordArg,
+    rememberMeArg = true,
+    optionsArg = {}
+  ) => {
     const isObjectArg =
-      employeeCodeOrCredentials !== null &&
-      typeof employeeCodeOrCredentials === 'object';
+      identifierOrCredentials !== null &&
+      typeof identifierOrCredentials === 'object';
 
-    const employeeCode = isObjectArg
-      ? employeeCodeOrCredentials.employeeCode ?? employeeCodeOrCredentials.userId
-      : employeeCodeOrCredentials;
-    const password = isObjectArg
-      ? employeeCodeOrCredentials.password
-      : passwordArg;
+    const identifier = isObjectArg
+      ? identifierOrCredentials.email ??
+        identifierOrCredentials.employeeCode ??
+        identifierOrCredentials.userId
+      : identifierOrCredentials;
+    const password = isObjectArg ? identifierOrCredentials.password : passwordArg;
     const rememberMe = isObjectArg
-      ? Boolean(employeeCodeOrCredentials.rememberMe)
+      ? Boolean(identifierOrCredentials.rememberMe ?? true)
       : Boolean(rememberMeArg);
+    const options = isObjectArg
+      ? { ...identifierOrCredentials, ...optionsArg }
+      : optionsArg;
 
-    const response = await authService.login(employeeCode, password, rememberMe);
+    const response = await authService.login(identifier, password, rememberMe, options);
     applyAuthPayload(response);
     return response;
   };
 
-  // Invalidate token on backend and always reset local auth state
+  const switchRole = useCallback(
+    async (roleIdentifier) => {
+      const response = await authService.switchRole(roleIdentifier);
+      applyAuthPayload(response);
+      return response;
+    },
+    [applyAuthPayload]
+  );
+
   const logout = async () => {
     try {
       await authService.logout();
@@ -135,7 +148,6 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Check permissions strictly against the backend permissions array
   const hasPermission = useCallback(
     (permissionKey) => {
       if (!permissionKey) return true;
@@ -157,6 +169,7 @@ export const AuthProvider = ({ children }) => {
         permissions,
         hasPermission,
         login,
+        switchRole,
         logout,
       }}
     >

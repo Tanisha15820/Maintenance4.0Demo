@@ -12,7 +12,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import bgImg from '../../assets/images/bg.png';
 import cardBgImg from '../../assets/images/card-bg.png';
-import sankoLogo from '../../assets/images/sanko-logo.png';
+import appLogo from '../../assets/images/sarvagya-logo.png';
 
 const Login = () => {
   const navigate = useNavigate();
@@ -21,7 +21,6 @@ const Login = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -33,8 +32,8 @@ const Login = () => {
     e.preventDefault();
 
     const trimmedCode = userId.trim();
-    if (!trimmedCode || !password) {
-      setErrorMessage('Employee code and password are required.');
+    if (!trimmedCode || !password.trim()) {
+      setErrorMessage('Please enter an email/username and password.');
       return;
     }
 
@@ -42,11 +41,28 @@ const Login = () => {
     setIsSubmitting(true);
 
     try {
-      await login(trimmedCode, password, rememberMe);
+      await login(trimmedCode, password, true);
       navigate('/dashboard', { replace: true });
     } catch (error) {
       setErrorMessage(
-        error?.message || 'Login failed. Please check your credentials and try again.'
+        error?.message || 'Login failed. Please try again.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleQuickDemoLogin = async () => {
+    if (isSubmitting) return;
+    setErrorMessage('');
+    setIsSubmitting(true);
+
+    try {
+      await login('', '', true, { isQuickDemo: true });
+      navigate('/dashboard', { replace: true });
+    } catch (error) {
+      setErrorMessage(
+        error?.message || 'Quick login failed. Please try again.'
       );
     } finally {
       setIsSubmitting(false);
@@ -69,9 +85,9 @@ const Login = () => {
           <div className="mt-4">
             <div className="flex items-center">
               <img
-                src={sankoLogo}
-                alt="Sanko Gosei Ltd."
-                className="w-full max-w-[210px] h-auto object-contain object-left mix-blend-multiply"
+                src={appLogo}
+                alt="Maintenance 4.0 Logo"
+                className="h-24 w-auto max-w-[160px] object-contain object-left"
               />
             </div>
 
@@ -119,7 +135,7 @@ const Login = () => {
               </span>
               <input
                 type="text"
-                placeholder="User ID"
+                placeholder="Email or Username"
                 value={userId}
                 disabled={isSubmitting}
                 onChange={(e) => {
@@ -202,6 +218,21 @@ const Login = () => {
               )}
             </button>
           </form>
+
+          {/* Quick Demo Login */}
+          <div className="mt-5 pt-4 border-t border-[#e6ecf5]">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={handleQuickDemoLogin}
+              className="w-full h-[42px] rounded-xl bg-[#f1f5f9] hover:bg-[#e2e8f0] text-[#1e293b] text-[13px] font-semibold transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+            >
+              <span>Quick Demo Login (Rajesh Kumar)</span>
+            </button>
+            <p className="text-[11.5px] text-[#64748b] text-center mt-2">
+              Or sign in with any email/username and password
+            </p>
+          </div>
         </div>
       </div>
     </div>

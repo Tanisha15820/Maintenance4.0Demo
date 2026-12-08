@@ -1,0 +1,90 @@
+{
+  "totalPermissions": 37,
+  "modules": [
+    {
+      "id": "dashboard",
+      "name": "Dashboard",
+      "permissions": [
+        { "key": "dashboard.view", "label": "View Dashboard", "displayOrder": 1 }
+      ]
+    },
+    {
+      "id": "machines",
+      "name": "Machine Management",
+      "permissions": [
+        { "key": "machines.view_status", "label": "View Machine Status & Details", "displayOrder": 1 },
+        { "key": "machines.add", "label": "Add Machines", "displayOrder": 2 },
+        { "key": "machines.edit", "label": "Edit Machines", "displayOrder": 3 }
+      ]
+    },
+    {
+      "id": "inspections",
+      "name": "Machine Inspections",
+      "permissions": [
+        { "key": "inspections.view", "label": "View Inspection Schedule & History", "displayOrder": 1 },
+        { "key": "inspections.manage_schedule", "label": "Manage Inspection Schedule", "displayOrder": 2 },
+        { "key": "inspections.fill_submit", "label": "Fill & Submit Daily Checksheets", "displayOrder": 3 },
+        { "key": "inspections.engineer_review", "label": "Engineer Review of Inspections", "displayOrder": 4 },
+        { "key": "inspections.admin_approve", "label": "Admin Approval of Inspections", "displayOrder": 5 }
+      ]
+    },
+    {
+      "id": "breakdowns",
+      "name": "Breakdown & RCA Management",
+      "permissions": [
+        { "key": "breakdowns.view", "label": "View Breakdowns", "displayOrder": 1 },
+        { "key": "breakdowns.report", "label": "Report New Breakdown", "displayOrder": 2 },
+        { "key": "breakdowns.assign_engineer", "label": "Assign Engineer to Breakdown", "displayOrder": 3 },
+        { "key": "breakdowns.update_repair", "label": "Update Repair Status", "displayOrder": 4 },
+        { "key": "breakdowns.submit_rca", "label": "Submit RCA Report", "displayOrder": 5 },
+        { "key": "breakdowns.close", "label": "Review & Close RCA / Breakdown", "displayOrder": 6 }
+      ]
+    },
+    {
+      "id": "production",
+      "name": "Production",
+      "permissions": [
+        { "key": "production.view_plan", "label": "View Production Plan", "displayOrder": 1 },
+        { "key": "production.create_plan", "label": "Create Production Plan", "displayOrder": 2 },
+        { "key": "production.edit_plan", "label": "Edit Production Plan", "displayOrder": 3 },
+        { "key": "production.view_monitoring", "label": "View Production Monitoring", "displayOrder": 4 },
+        { "key": "production.update_data", "label": "Update Production Data", "displayOrder": 5 }
+      ]
+    },
+    {
+      "id": "pm",
+      "name": "Preventive Maintenance",
+      "permissions": [
+        { "key": "pm.view_calendar", "label": "View PM Calendar", "displayOrder": 1 },
+        { "key": "pm.schedule", "label": "Schedule PM Tasks", "displayOrder": 2 },
+        { "key": "pm.edit_schedule", "label": "Edit PM Schedule", "displayOrder": 3 },
+        { "key": "pm.fill_checklist", "label": "Fill PM Checklist", "displayOrder": 4 },
+        { "key": "pm.submit_checklist", "label": "Submit PM Checklist", "displayOrder": 5 },
+        { "key": "pm.review_checklist", "label": "Review PM Failure Reports", "displayOrder": 6 },
+        { "key": "pm.approve_checklist", "label": "Approve PM Checklists", "displayOrder": 7 },
+        { "key": "pm.view_history", "label": "View PM History", "displayOrder": 8 }
+      ]
+    },
+    {
+      "id": "inventory",
+      "name": "Inventory Management",
+      "permissions": [
+        { "key": "inventory.view_spare_parts", "label": "View Spare Parts Inventory", "displayOrder": 1 },
+        { "key": "inventory.add_spare_parts", "label": "Add Spare Parts", "displayOrder": 2 },
+        { "key": "inventory.edit_spare_parts", "label": "Edit Spare Parts", "displayOrder": 3 },
+        { "key": "inventory.update_stock", "label": "Update Stock / Stock Out", "displayOrder": 4 },
+        { "key": "inventory.view_tools", "label": "View Tool Management", "displayOrder": 5 },
+        { "key": "inventory.add_tool", "label": "Add Tools", "displayOrder": 6 },
+        { "key": "inventory.edit_tool", "label": "Edit Tools", "displayOrder": 7 }
+      ]
+    },
+    {
+      "id": "admin",
+      "name": "Administration",
+      "permissions": [
+        { "key": "admin.manage_users", "label": "Manage Users", "displayOrder": 1 },
+        { "key": "admin.manage_roles", "label": "Manage Roles & Permissions", "displayOrder": 2 }
+      ]
+    }
+  ]
+}

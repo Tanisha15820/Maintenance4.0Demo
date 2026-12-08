@@ -21,7 +21,7 @@ import {
   initialTools,
 } from './toolData';
 
-const TOOLS_STORAGE_KEY = 'sanko_gosei_tool_inventory_v1';
+const TOOLS_STORAGE_KEY = 'maint_portal_tool_inventory_v1';
 
 const isValidToolRecord = (item) =>
   Boolean(

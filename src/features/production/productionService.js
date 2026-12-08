@@ -1,6 +1,6 @@
 import { loadFromStorage, saveToStorage } from '../../utils/storage';
 
-export const PRODUCTION_PLANS_STORAGE_KEY = 'sanko_gosei_production_plans_v1';
+export const PRODUCTION_PLANS_STORAGE_KEY = 'maint_portal_production_plans_v1';
 
 export const initialProductionPlans = [
   {

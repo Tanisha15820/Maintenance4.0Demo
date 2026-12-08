@@ -1,6 +1,6 @@
 import { loadFromStorage, saveToStorage } from '../../utils/storage';
 
-export const PM_TASKS_STORAGE_KEY = 'sanko_gosei_pm_tasks_v1';
+export const PM_TASKS_STORAGE_KEY = 'maint_portal_pm_tasks_v1';
 
 export const initialPmTasks = [
   {

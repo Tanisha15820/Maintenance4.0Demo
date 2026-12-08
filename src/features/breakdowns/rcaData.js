@@ -1,4 +1,4 @@
-// Dummy RCA / CAPA records and helpers for Sanko Gosei Maintenance 4.0
+// Dummy RCA / CAPA records and helpers for Maintenance 4.0
 // Pure React state only (no backend APIs or localStorage)
 
 export const RCA_STATUSES = [

@@ -1,7 +1,7 @@
 import { loadFromStorage, saveToStorage } from '../../utils/storage';
 import { REVISION_HISTORY_ROWS } from './checksheetData';
 
-export const MACHINE_CHECKSHEETS_STORAGE_KEY = 'sanko_gosei_machine_checksheets_v3';
+export const MACHINE_CHECKSHEETS_STORAGE_KEY = 'maint_portal_machine_checksheets_v3';
 
 // Simplified linear workflow states:
 // Draft -> Submitted -> Engineer Approved -> Closed
@@ -19,7 +19,7 @@ export const CHECKSHEET_STATUS_VARIANTS = {
   Closed: 'green',
 };
 
-// Centralized RBAC mapping using dedicated Machine Inspection permission keys in SankoDB
+// Centralized RBAC mapping using dedicated Machine Inspection permission keys
 export const getMachineChecksheetPermissions = (hasPermission) => {
   const canView = Boolean(hasPermission('inspections.view'));
 

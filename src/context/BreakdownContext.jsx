@@ -8,8 +8,8 @@ import { loadFromStorage, saveToStorage } from '../utils/storage';
 
 const BreakdownContext = createContext(null);
 
-const BREAKDOWNS_STORAGE_KEY = 'sanko_gosei_breakdowns_v1';
-const RCA_REPORTS_STORAGE_KEY = 'sanko_gosei_rca_reports_v1';
+const BREAKDOWNS_STORAGE_KEY = 'maint_portal_breakdowns_v1';
+const RCA_REPORTS_STORAGE_KEY = 'maint_portal_rca_reports_v1';
 
 const loadInitialBreakdowns = () => {
   const saved = loadFromStorage(BREAKDOWNS_STORAGE_KEY, null);
