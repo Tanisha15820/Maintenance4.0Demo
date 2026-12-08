@@ -107,7 +107,7 @@ const BreakdownManagement = () => {
     getNextBreakdownId,
   } = useBreakdowns();
   const { machines } = useMachines();
-  const { activeRole, user } = useAuth();
+  const { activeRole, user, hasPermission } = useAuth();
 
   // Shared machine catalog from MachineContext (falls back to static MACHINE_CATALOG if empty)
   const machineCatalog = machines.length > 0 ? machines : MACHINE_CATALOG;
@@ -161,10 +161,12 @@ const BreakdownManagement = () => {
   const repairUpdateBreakdown =
     breakdowns.find((b) => b.breakdownId === repairUpdateBreakdownId) || null;
 
-  const canReportBreakdown =
-    activeRole === 'Admin' ||
-    activeRole === 'Technician' ||
-    activeRole === 'Production Engineer';
+  const canReportBreakdown = hasPermission('breakdowns.report');
+  const canAssignEngineer = hasPermission('breakdowns.assign_engineer');
+  const canUpdateRepair = hasPermission('breakdowns.update_repair');
+  const canSubmitRca = hasPermission('breakdowns.submit_rca');
+  const canCloseRca = hasPermission('breakdowns.close');
+  const canAccessRca = canSubmitRca || canCloseRca;
 
   // Role-based record visibility
   const roleScopedBreakdowns = breakdowns.filter((item) => {
@@ -319,6 +321,7 @@ const BreakdownManagement = () => {
 
   // Open Engineer Repair Update Modal
   const handleOpenRepairModal = (item) => {
+    if (!canUpdateRepair) return;
     setRepairUpdateBreakdownId(item.breakdownId);
     setRepairForm({
       status: item.status === 'Reported' ? 'Under Inspection' : item.status,
@@ -330,7 +333,7 @@ const BreakdownManagement = () => {
 
   const handleRepairSubmit = (e) => {
     e.preventDefault();
-    if (!repairUpdateBreakdown) return;
+    if (!repairUpdateBreakdown || !canUpdateRepair) return;
 
     const computedDowntime = calculateDowntimeMinutes(
       repairUpdateBreakdown.breakdownStartTime,
@@ -375,7 +378,7 @@ const BreakdownManagement = () => {
   const handleAdminAssignEngineer = () => {
     if (
       !selectedBreakdown ||
-      activeRole !== 'Admin' ||
+      !canAssignEngineer ||
       selectedBreakdown.status === 'Closed' ||
       !assignEngineerInput
     ) {
@@ -427,7 +430,7 @@ const BreakdownManagement = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 ml-auto shrink-0">
-              {(activeRole === 'Engineer' || activeRole === 'Admin') && (
+              {canAccessRca && (
                 <button
                   type="button"
                   onClick={() => navigate('/breakdowns/rca')}
@@ -604,18 +607,20 @@ const BreakdownManagement = () => {
                       />
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1.5">
-                      {activeRole === 'Engineer' && item.status !== 'Closed' && (
+                      {item.status !== 'Closed' && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenRepairModal(item)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#f3f6fb] hover:bg-[#e2e8f0] text-[#334155] text-xs font-bold transition-colors cursor-pointer"
-                          >
-                            <Wrench className="w-3.5 h-3.5" />
-                            <span>Repair Update</span>
-                          </button>
+                          {canUpdateRepair && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenRepairModal(item)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#f3f6fb] hover:bg-[#e2e8f0] text-[#334155] text-xs font-bold transition-colors cursor-pointer"
+                            >
+                              <Wrench className="w-3.5 h-3.5" />
+                              <span>Repair Update</span>
+                            </button>
+                          )}
 
-                          {exceeds30 && (
+                          {canSubmitRca && exceeds30 && (
                             <button
                               type="button"
                               onClick={() =>
@@ -1154,8 +1159,8 @@ const BreakdownManagement = () => {
                   </div>
                 </div>
 
-                {/* Admin-only Engineer Assignment Control */}
-                {activeRole === 'Admin' && selectedBreakdown.status !== 'Closed' && (
+                {/* Engineer Assignment Control */}
+                {canAssignEngineer && selectedBreakdown.status !== 'Closed' && (
                   <div className="p-4 rounded-xl bg-[#f8fafc] border border-[#edf1f7] space-y-2.5">
                     <h4 className="font-extrabold text-[#0f172a] flex items-center gap-1.5">
                       <UserCheck className="w-4 h-4 text-[#0b57d0]" />
@@ -1241,7 +1246,7 @@ const BreakdownManagement = () => {
                     </div>
                     <p className="text-[#475569]">
                       {linkedRca
-                        ? activeRole === 'Admin'
+                        ? canCloseRca
                           ? `RCA ${linkedRca.rcaId} is linked. Review and approve/close it from RCA Management.`
                           : `RCA ${linkedRca.rcaId} is linked to this breakdown.`
                         : exceeds30
@@ -1251,7 +1256,7 @@ const BreakdownManagement = () => {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {activeRole === 'Admin' && linkedRca && (
+                    {canCloseRca && linkedRca && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1270,7 +1275,7 @@ const BreakdownManagement = () => {
                       </button>
                     )}
 
-                    {activeRole === 'Engineer' && exceeds30 && (
+                    {canSubmitRca && exceeds30 && (
                       <button
                         type="button"
                         onClick={() => {

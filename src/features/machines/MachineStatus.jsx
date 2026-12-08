@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Eye, ArrowUpRight, Plus, Upload, ClipboardCheck } from 'lucide-react';
+import { Eye, ArrowUpRight, Plus, Upload, ClipboardCheck, Edit3 } from 'lucide-react';
 import { useMachines } from '../../context/MachineContext';
 import { useAuth } from '../../context/AuthContext';
 import Modal from '../../components/common/Modal';
@@ -11,13 +11,6 @@ import { usePagination } from '../../hooks/usePagination';
 import { EQUIPMENT_TYPES, MACHINE_STATUSES, CATEGORY_FIELDS, getRegisterColumns } from './machineService';
 import { getMachineChecksheetPermissions } from './checksheetService';
 import ExcelUploadModal from './ExcelUploadModal';
-
-const LINES = [
-  'Line A - Automotive',
-  'Line B - Interior Trim',
-  'Line C - Bumper Line',
-  'Line D - Precision Gear',
-];
 
 const ID_PREFIX = {
   'Injection Moulding Machine': 'IMM',
@@ -43,7 +36,6 @@ const emptyForm = (machines, equipmentType = EQUIPMENT_TYPES[0]) => {
     yearOfManufacture: '',
     installationDate: '',
     maxLoad: '',
-    line: LINES[0],
     status: 'Running',
     runningHours: '0',
     lastMaintenance: '2026-11-20',
@@ -55,11 +47,38 @@ const formatDate = (iso) =>
     ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
     : '—';
 
+const toIsoDateInput = (value) => {
+  if (!value || value === '—') return '';
+  const trimmed = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return '';
+  const yyyy = parsed.getFullYear();
+  const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+  const dd = String(parsed.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+};
+
+const toNumericHoursInput = (value) => {
+  const digits = String(value ?? '').replace(/[^0-9]/g, '');
+  return digits || '0';
+};
+
+const formatNowDisplay = () =>
+  new Date().toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
 const MachineStatus = () => {
   const navigate = useNavigate();
-  const { machines, addMachine, machineChecksheets } = useMachines();
+  const { machines, addMachine, updateMachine, machineChecksheets } = useMachines();
   const { hasPermission } = useAuth();
   const canAddMachine = hasPermission('machines.add');
+  const canEditMachine = hasPermission('machines.edit');
   const checksheetPerms = getMachineChecksheetPermissions(hasPermission);
 
   const submittedCount = machineChecksheets.filter(
@@ -76,8 +95,9 @@ const MachineStatus = () => {
   const [statusFilter, setStatusFilter] = useState('All');
   const [typeFilter, setTypeFilter] = useState('All');
 
-  // Add Machine Popup Modal State
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  // Add / Edit Machine Popup Modal State
+  const [isMachineModalOpen, setIsMachineModalOpen] = useState(false);
+  const [editingMachineId, setEditingMachineId] = useState(null);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [formData, setFormData] = useState(() => emptyForm(machines));
 
@@ -118,23 +138,100 @@ const MachineStatus = () => {
   };
 
   const handleOpenAddModal = () => {
+    if (!canAddMachine) return;
+    setEditingMachineId(null);
     setFormData(emptyForm(machines, typeFilter === 'All' ? EQUIPMENT_TYPES[0] : typeFilter));
-    setIsAddModalOpen(true);
+    setIsMachineModalOpen(true);
+  };
+
+  const handleOpenEditModal = (machine) => {
+    if (!canEditMachine || !machine) return;
+    setEditingMachineId(machine.id);
+    setFormData({
+      id: machine.id || '',
+      name: machine.name || '',
+      equipmentType: machine.equipmentType || EQUIPMENT_TYPES[0],
+      category: machine.category || '',
+      make: machine.make || '',
+      model: machine.model || '',
+      type: machine.type || 'Electrical',
+      serialNo: machine.serialNo || '',
+      yearOfManufacture: machine.yearOfManufacture || '',
+      installationDate: toIsoDateInput(machine.installationDate),
+      maxLoad: machine.maxLoad || '',
+      status: MACHINE_STATUSES.includes(machine.status) ? machine.status : 'Running',
+      runningHours: toNumericHoursInput(machine.runningHours),
+      lastMaintenance: toIsoDateInput(machine.lastMaintenance) || '2026-11-20',
+    });
+    setIsMachineModalOpen(true);
+  };
+
+  const handleCloseMachineModal = () => {
+    setIsMachineModalOpen(false);
+    setEditingMachineId(null);
   };
 
   const handleTypeChange = (equipmentType) => {
-    // Switching category only regenerates the ID and category-specific fields
+    if (editingMachineId) {
+      const nextHasCategory = (CATEGORY_FIELDS[equipmentType] || []).includes('category');
+      setFormData((prev) => ({
+        ...prev,
+        equipmentType,
+        category: nextHasCategory ? prev.category : '',
+      }));
+      return;
+    }
+    // Switching category in Add mode regenerates the ID and category-specific fields
     const { id, category } = emptyForm(machines, equipmentType);
     setFormData({ ...formData, equipmentType, id, category });
   };
 
-  const handleAddMachineSubmit = (e) => {
+  const handleMachineFormSubmit = (e) => {
     e.preventDefault();
 
     const rawHrs = String(formData.runningHours).trim();
     const formattedHours = rawHrs.toLowerCase().includes('hr')
       ? rawHrs
       : `${Number(rawHrs || 0).toLocaleString()} hrs`;
+
+    const formattedNow = formatNowDisplay();
+
+    if (editingMachineId) {
+      if (!canEditMachine) return;
+      const existingMachine = machines.find((m) => m.id === editingMachineId);
+      const nextLoad =
+        formData.status === 'Running'
+          ? existingMachine?.load && existingMachine.load !== '0%'
+            ? existingMachine.load
+            : '75%'
+          : '0%';
+
+      updateMachine(editingMachineId, {
+        name: formData.name.trim(),
+        equipmentType: formData.equipmentType,
+        category: formHasField('category') ? formData.category : '',
+        model: formData.model.trim(),
+        make: formData.make.trim(),
+        type: formData.type,
+        serialNo: formData.serialNo.trim(),
+        yearOfManufacture: formData.yearOfManufacture.trim(),
+        installationDate: formData.installationDate
+          ? formatDate(formData.installationDate)
+          : existingMachine?.installationDate || '—',
+        maxLoad: formData.maxLoad.trim(),
+        status: formData.status,
+        load: nextLoad,
+        runningHours: formattedHours,
+        lastMaintenance: formData.lastMaintenance
+          ? formatDate(formData.lastMaintenance)
+          : existingMachine?.lastMaintenance || '—',
+        lastUpdated: formattedNow,
+      });
+      handleCloseMachineModal();
+      return;
+    }
+
+    if (!canAddMachine) return;
 
     addMachine({
       id: formData.id.trim() || `${ID_PREFIX[formData.equipmentType]}-${machines.length + 1}`,
@@ -148,21 +245,14 @@ const MachineStatus = () => {
       yearOfManufacture: formData.yearOfManufacture.trim(),
       installationDate: formatDate(formData.installationDate),
       maxLoad: formData.maxLoad.trim(),
-      line: formData.line,
       status: formData.status,
       load: formData.status === 'Running' ? '75%' : '0%',
       uptime: '—',
       runningHours: formattedHours,
       lastMaintenance: formatDate(formData.lastMaintenance),
-      lastUpdated: new Date().toLocaleString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
+      lastUpdated: formattedNow,
     });
-    setIsAddModalOpen(false);
+    handleCloseMachineModal();
   };
 
   const pillCls = (active) =>
@@ -359,7 +449,17 @@ const MachineStatus = () => {
                   <td className="py-3.5 px-5 whitespace-nowrap">
                     <StatusBadge status={machine.status} showDot />
                   </td>
-                  <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                  <td className="py-3.5 px-5 text-right whitespace-nowrap space-x-1.5">
+                    {canEditMachine && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditModal(machine)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#f3f6fb] hover:bg-[#e2e8f0] text-[#334155] text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleOpenMachineDetails(machine)}
@@ -396,16 +496,20 @@ const MachineStatus = () => {
       {/* Excel upload modal (UI only) */}
       <ExcelUploadModal isOpen={isUploadModalOpen} onClose={() => setIsUploadModalOpen(false)} />
 
-      {/* Add Machine Popup Form Modal */}
+      {/* Add / Edit Machine Popup Form Modal */}
       <Modal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-        title="Add New Machine"
-        subtitle="Register a new machine into the master register"
+        isOpen={isMachineModalOpen}
+        onClose={handleCloseMachineModal}
+        title={editingMachineId ? `Edit Machine — ${editingMachineId}` : 'Add New Machine'}
+        subtitle={
+          editingMachineId
+            ? 'Update existing machine master details and operational status'
+            : 'Register a new machine into the master register'
+        }
         maxWidth="max-w-xl"
         scrollable
       >
-        <form onSubmit={handleAddMachineSubmit} className="p-6 space-y-4 text-xs overflow-y-auto">
+        <form onSubmit={handleMachineFormSubmit} className="p-6 space-y-4 text-xs overflow-y-auto">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block font-bold text-[#334155] mb-1.5">Master List Section</label>
@@ -426,8 +530,9 @@ const MachineStatus = () => {
               <input
                 type="text"
                 value={formData.id}
+                disabled={Boolean(editingMachineId)}
                 onChange={(e) => setFormData({ ...formData, id: e.target.value })}
-                className={`${inputCls} font-bold`}
+                className={`${inputCls} font-bold disabled:opacity-65 disabled:cursor-not-allowed`}
                 required
               />
             </div>
@@ -536,35 +641,19 @@ const MachineStatus = () => {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-bold text-[#334155] mb-1.5">Production Line</label>
-              <select
-                value={formData.line}
-                onChange={(e) => setFormData({ ...formData, line: e.target.value })}
-                className={inputCls}
-              >
-                {LINES.map((line) => (
-                  <option key={line} value={line}>
-                    {line}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block font-bold text-[#334155] mb-1.5">Current Status</label>
-              <select
-                value={formData.status}
-                onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                className={inputCls}
-              >
-                {MACHINE_STATUSES.map((status) => (
-                  <option key={status} value={status}>
-                    {status}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div>
+            <label className="block font-bold text-[#334155] mb-1.5">Current Status</label>
+            <select
+              value={formData.status}
+              onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+              className={inputCls}
+            >
+              {MACHINE_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {status}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -603,7 +692,7 @@ const MachineStatus = () => {
           <div className="pt-2 flex items-center justify-end gap-2.5">
             <button
               type="button"
-              onClick={() => setIsAddModalOpen(false)}
+              onClick={handleCloseMachineModal}
               className="px-4 py-2 rounded-xl border border-[#d6deeb] font-bold text-[#475569] hover:bg-[#f8fafc] transition-colors cursor-pointer"
             >
               Cancel
@@ -612,7 +701,7 @@ const MachineStatus = () => {
               type="submit"
               className="px-5 py-2 rounded-xl bg-[#0b57d0] hover:bg-[#0947ab] text-white font-bold shadow-[0_6px_16px_rgba(11,87,208,0.22)] transition-all cursor-pointer"
             >
-              Save Machine
+              {editingMachineId ? 'Update Machine' : 'Save Machine'}
             </button>
           </div>
         </form>

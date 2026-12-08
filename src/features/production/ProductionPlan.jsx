@@ -54,7 +54,7 @@ const loadInitialProductionPlans = () => {
 };
 
 const ProductionPlan = () => {
-  const { activeRole } = useAuth();
+  const { activeRole, hasPermission } = useAuth();
   const [plans, setPlans] = useState(loadInitialProductionPlans);
 
   useEffect(() => {
@@ -83,7 +83,8 @@ const ProductionPlan = () => {
   });
 
   const canManagePlans =
-    activeRole === 'Production Engineer' || activeRole === 'Admin';
+    hasPermission('production.create_plan') ||
+    hasPermission('production.edit_plan');
 
   const selectedPlan = plans.find((p) => p.planId === selectedPlanId) || null;
 

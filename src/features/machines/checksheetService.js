@@ -19,26 +19,20 @@ export const CHECKSHEET_STATUS_VARIANTS = {
   Closed: 'green',
 };
 
-// Centralized RBAC mapping reusing existing permission keys in roleService / AuthContext
+// Centralized RBAC mapping using dedicated Machine Inspection permission keys in SankoDB
 export const getMachineChecksheetPermissions = (hasPermission) => {
-  const canView = Boolean(hasPermission('machines.view_status'));
-  const hasFill = Boolean(
-    hasPermission('pm.fill_checklist') && hasPermission('pm.submit_checklist')
-  );
-  const hasReview = Boolean(
-    hasPermission('pm.review_checklist') && hasPermission('pm.approve_checklist')
-  );
-  const hasFinalClose = Boolean(hasPermission('breakdowns.close'));
-  const hasSchedulePerm = Boolean(
-    hasPermission('pm.schedule') || hasPermission('pm.edit_schedule')
-  );
+  const canView = Boolean(hasPermission('inspections.view'));
 
   return {
     canView,
-    canFillAndSubmit: canView && hasFill && !hasReview && !hasFinalClose,
-    canEngineerReview: canView && hasReview && !hasFinalClose,
-    canAdminApprove: canView && hasFinalClose,
-    canManageSchedules: canView && hasSchedulePerm,
+    canManageSchedules:
+      canView && Boolean(hasPermission('inspections.manage_schedule')),
+    canFillAndSubmit:
+      canView && Boolean(hasPermission('inspections.fill_submit')),
+    canEngineerReview:
+      canView && Boolean(hasPermission('inspections.engineer_review')),
+    canAdminApprove:
+      canView && Boolean(hasPermission('inspections.admin_approve')),
     canViewHistory: canView,
   };
 };

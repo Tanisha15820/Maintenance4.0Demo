@@ -51,7 +51,7 @@ const mainMenus = [
         name: 'Machine Inspection',
         path: '/machines/inspection-schedule',
         icon: CalendarClock,
-        permission: 'machines.view_status',
+        permission: 'inspections.view',
       },
       {
         name: 'Breakdown Management',

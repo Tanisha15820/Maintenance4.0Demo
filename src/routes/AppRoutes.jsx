@@ -102,7 +102,7 @@ const AppRoutes = () => (
         <Route
           path="/machines/inspection-schedule"
           element={
-            <PermissionRoute permission="machines.view_status">
+            <PermissionRoute permission="inspections.view">
               <MachineInspectionSchedule />
             </PermissionRoute>
           }
@@ -110,7 +110,7 @@ const AppRoutes = () => (
         <Route
           path="/machines/checksheet"
           element={
-            <PermissionRoute permission="machines.view_status">
+            <PermissionRoute permission="inspections.view">
               <DailyChecksheet />
             </PermissionRoute>
           }
@@ -118,7 +118,7 @@ const AppRoutes = () => (
         <Route
           path="/machines/inspection-history"
           element={
-            <PermissionRoute permission="machines.view_status">
+            <PermissionRoute permission="inspections.view">
               <MachineInspectionHistory />
             </PermissionRoute>
           }

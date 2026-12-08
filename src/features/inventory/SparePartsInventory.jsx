@@ -184,9 +184,7 @@ const SparePartsInventory = () => {
     hasPermission('inventory.add_spare_parts') &&
     hasPermission('inventory.update_stock');
   const canStockOut = hasPermission('inventory.update_stock');
-  const canReceiveReorderAlerts =
-    (activeRole === 'Admin' || activeRole === 'Engineer') &&
-    (canAddPart || canEditPart || canStockOut);
+  const canReceiveReorderAlerts = canAddPart || canEditPart;
 
   // Derive status for every spare part
   const partsWithStatus = spareParts.map((part) => ({

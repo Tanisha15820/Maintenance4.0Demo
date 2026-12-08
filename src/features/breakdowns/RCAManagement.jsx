@@ -20,7 +20,7 @@ import { RCA_STATUS_VARIANTS } from './rcaData';
 
 const RCAManagement = () => {
   const navigate = useNavigate();
-  const { activeRole, user } = useAuth();
+  const { activeRole, user, hasPermission } = useAuth();
   const {
     breakdowns,
     rcaReports,
@@ -44,7 +44,7 @@ const RCAManagement = () => {
   const [engSearch, setEngSearch] = useState('');
   const [engStatusFilter, setEngStatusFilter] = useState('All Status');
 
-  const isAdminView = activeRole === 'Admin';
+  const isAdminView = hasPermission('breakdowns.close');
   const currentEngineerName = (user?.name || '').trim();
 
   // Engineer View: only breakdowns with downtime > 30 mins assigned to this engineer

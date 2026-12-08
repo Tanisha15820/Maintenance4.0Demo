@@ -118,7 +118,7 @@ const initialFormState = {
 const PMCalendar = () => {
   const navigate = useNavigate();
   const { pmTasks, addPmTask, updatePmTask } = useMaintenance();
-  const { activeRole, user } = useAuth();
+  const { activeRole, user, hasPermission } = useAuth();
 
   const [selectedTechnician, setSelectedTechnician] = useState(() => {
     if (
@@ -130,9 +130,10 @@ const PMCalendar = () => {
     return readSessionValue(CALENDAR_TECH_STORAGE_KEY, 'Suresh Nair');
   });
 
-  const isAdmin = activeRole === 'Admin';
-  const isEngineer = activeRole === 'Engineer';
-  const isTechnician = activeRole === 'Technician';
+  const isEngineer =
+    hasPermission('pm.schedule') || hasPermission('pm.edit_schedule');
+  const isTechnician = hasPermission('pm.fill_checklist') && !isEngineer;
+  const isAdmin = !isEngineer && !isTechnician;
 
   // Default to November 2026
   const [currentYear, setCurrentYear] = useState(2026);

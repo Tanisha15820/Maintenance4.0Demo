@@ -133,7 +133,7 @@ const RCAReportView = () => {
   const [searchParams] = useSearchParams();
   const rcaIdParam = searchParams.get('rcaId');
 
-  const { activeRole, user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { breakdowns, rcaReports, approveAndCloseRca } = useBreakdowns();
 
   const report =
@@ -172,7 +172,7 @@ const RCAReportView = () => {
 
   const isClosed = report.status === 'Closed';
   const canAdminApprove =
-    activeRole === 'Admin' && report.status === 'Pending Admin Review';
+    hasPermission('breakdowns.close') && report.status === 'Pending Admin Review';
 
   const whyAnswers = [
     { label: 'Why 1', value: report.why1 },

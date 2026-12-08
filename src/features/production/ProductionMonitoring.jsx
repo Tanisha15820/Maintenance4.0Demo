@@ -72,7 +72,7 @@ const achievementBar = (pct) => {
 };
 
 const ProductionMonitoring = () => {
-  const { activeRole } = useAuth();
+  const { activeRole, hasPermission } = useAuth();
   const [records, setRecords] = useState(loadInitialMonitoringRecords);
   const availablePlans = loadAvailablePlans();
 
@@ -99,8 +99,7 @@ const ProductionMonitoring = () => {
     remarks: '',
   });
 
-  const canEnterData =
-    activeRole === 'Production Engineer' || activeRole === 'Admin';
+  const canEnterData = hasPermission('production.update_data');
 
   const selectedRecord =
     records.find((r) => r.id === selectedRecordId) || null;

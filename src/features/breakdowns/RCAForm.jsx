@@ -47,7 +47,7 @@ const RCAForm = () => {
   const [searchParams] = useSearchParams();
   const breakdownIdParam = searchParams.get('breakdownId');
 
-  const { user, activeRole } = useAuth();
+  const { user, hasPermission } = useAuth();
   const {
     breakdowns,
     rcaEligibleBreakdowns,
@@ -106,7 +106,7 @@ const RCAForm = () => {
   const isSubmittedOrClosed =
     currentStatus === 'Pending Admin Review' || currentStatus === 'Closed';
   const isAssignedToCurrentEngineer =
-    activeRole === 'Engineer' &&
+    hasPermission('breakdowns.submit_rca') &&
     Boolean(user?.name?.trim()) &&
     (breakdown.assignedEngineer || '').trim().toLowerCase() ===
       user.name.trim().toLowerCase();

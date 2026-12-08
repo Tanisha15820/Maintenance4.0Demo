@@ -221,7 +221,7 @@ const PMChecksheet = () => {
     closeFailedPmRecord,
   } = useMaintenance();
   const { machines } = useMachines();
-  const { activeRole, user } = useAuth();
+  const { user, hasPermission } = useAuth();
 
   const [standaloneSheet, setStandaloneSheet] = useState(EMPTY_PM_SHEET);
   const [manualResultByPm, setManualResultByPm] = useState({});
@@ -239,8 +239,11 @@ const PMChecksheet = () => {
     ? machines.find((m) => m.id === pmRecord.machineId) || null
     : null;
 
-  const isTechnician = activeRole === 'Technician';
-  const isAdmin = activeRole === 'Admin';
+  const isTechnician =
+    hasPermission('pm.fill_checklist') && hasPermission('pm.submit_checklist');
+  const isAdmin =
+    hasPermission('pm.review_checklist') &&
+    hasPermission('pm.approve_checklist');
 
   const hasExactTechChecklists =
     isTechnician &&

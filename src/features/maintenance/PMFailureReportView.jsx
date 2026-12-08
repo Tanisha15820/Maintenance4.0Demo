@@ -19,9 +19,9 @@ const PMFailureReportView = () => {
   const [searchParams] = useSearchParams();
   const pmIdParam = searchParams.get('pmId');
 
-  const { user, activeRole } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { adminFailureQueue, closeFailedPmRecord } = useMaintenance();
-  const isAdmin = activeRole === 'Admin';
+  const isAdmin = hasPermission('pm.approve_checklist');
 
   const record =
     adminFailureQueue.find((r) => r.pmId === pmIdParam) ||

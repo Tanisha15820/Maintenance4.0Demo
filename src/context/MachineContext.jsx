@@ -44,6 +44,14 @@ export const MachineProvider = ({ children }) => {
     setMachines((prev) => [newMachine, ...prev]);
   };
 
+  const updateMachine = (machineId, updatedFields) => {
+    setMachines((prev) =>
+      prev.map((m) =>
+        m.id === machineId ? { ...m, ...updatedFields, id: m.id } : m
+      )
+    );
+  };
+
   // Admin / Engineer: create a new machine inspection schedule
   const addInspectionSchedule = (schedulePayload, actor) => {
     const duplicate = findDuplicateActiveSchedule(
@@ -258,6 +266,7 @@ export const MachineProvider = ({ children }) => {
       value={{
         machines,
         addMachine,
+        updateMachine,
         machineChecksheets,
         inspectionSchedules,
         inspectionTasks,
